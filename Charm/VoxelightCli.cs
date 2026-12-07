@@ -26,7 +26,7 @@ namespace Charm;
 
 public static class VoxelightCli
 {
-    public const string CliVersion = "45";      // cli45: ships the Visual C++ runtime (fresh Windows could not export: FbxWrapperNative / DirectXTex); cli44: the S.I.V.A. -> Voxelight rename (-voxelight, voxelight_export.json); cli43: -layout voxelight (<out>\<map>\<bubble> export\); cli42: Shadowkeep bubble names from the map's own string tables (no other map's text)
+    public const string CliVersion = "46";      // cli46: the list gives each bubble its map data table count (empty bubbles hidden by Voxelight); cli45: ships the Visual C++ runtime (fresh Windows could not export: FbxWrapperNative / DirectXTex); cli44: the S.I.V.A. -> Voxelight rename (-voxelight, voxelight_export.json); cli43: -layout voxelight (<out>\<map>\<bubble> export\); cli42: Shadowkeep bubble names from the map's own string tables (no other map's text)
     public const string CliVersion41Note = "41";      // cli41: Shadowkeep list - destination names as the game writes them, 5-7 digit hashes count as unnamed
     public const string CliVersion40Note = "40";      // cli40: shader bytecode must be DXBC (a stub for a hash the game no longer has is not written)
     public const string CliVersion39Note = "39";      // cli39: + terrain groups' baked AO (info.cfg TerrainAO + <map>_Terrain_ao.bin)
@@ -516,6 +516,22 @@ public static class VoxelightCli
         return res;
     }
 
+    // cli46 (Voxelight 2026-12-07, user: "bubbles with nothing in them don't have to appear in the list"): how many map data tables a bubble's
+    // maps hold (what an export reads: statics, terrain, entities, decorators ...).  0 = an export would come out empty; -1 = could not be read.
+    static int TableCount(Bubble b)
+    {
+        try
+        {
+            if (b.ChildMapReference is null) return -1;
+            Tag<SBubbleDefinition> def = FileResourcer.Get().GetSchemaTag<SBubbleDefinition>(b.ChildMapReference.Hash);
+            int n = 0;
+            foreach (var m in def.TagData.MapResources)
+                if (m.MapContainer is not null) n += m.MapContainer.TagData.MapDataTables.Count(dt => dt.MapDataTable is not null);
+            return n;
+        }
+        catch { return -1; }
+    }
+
     // ---- list: every activity with its destination and bubbles -----------------------------------------------------------------------------------
     static int List(string[] args)
     {
@@ -537,7 +553,7 @@ public static class VoxelightCli
                 IActivity act = FileResourcer.Get().GetFileInterface<IActivity>(h);
                 var bubbles = new List<object>();
                 foreach (Bubble b in Bubbles(act, h))
-                    if (b.ChildMapReference is not null) bubbles.Add(new { name = BubbleLabel(b), hash = b.ChildMapReference.Hash.ToString() });   // cli13: trimmed (D1 names end in spaces), unnamed ones labelled
+                    if (b.ChildMapReference is not null) bubbles.Add(new { name = BubbleLabel(b), hash = b.ChildMapReference.Hash.ToString(), tables = TableCount(b) });   // cli13: trimmed (D1 names end in spaces), unnamed ones labelled; cli46: + its map data tables
                 slots[i] = new { hash = h.ToString(), name, destination = DestinationLabel(act, h), bubbles, layers = D1Layers(h, act), links = D1LinkPairs(act) };
             }
             catch (Exception e) { Out($"SKIP {h}: {e.Message}"); }
@@ -577,7 +593,7 @@ public static class VoxelightCli
             // cli43 (Voxelight R100): -layout voxelight -> <out>\<map>\<bubble> export\ (Voxelight passes -out <main folder>\<game version>; its
             // builds go next to it in <map>\<bubble>\).  Without it, as before: <out>\Maps\<map>\<bubble>\
             string savePath = (Arg(args, "layout") ?? "").Equals("voxelight", StringComparison.OrdinalIgnoreCase)
-                ? Path.Combine(root, dest, bname + " export") + Path.DirectorySeparatorChar
+                ? Path.Combine(root, dest, bname + " Model") + Path.DirectorySeparatorChar      // cli46 (Voxelight R208): <bubble> Model (was <bubble> export)
                 : Path.Combine(root, "Maps", dest, bname) + Path.DirectorySeparatorChar;
             Directory.CreateDirectory(savePath);
             // -maxtex: an earlier export of this bubble at another texture size -> its textures are saved again (Charm keeps existing files otherwise)
