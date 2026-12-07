@@ -31,6 +31,7 @@ jobs:
           $a = [IO.Compression.ZipFile]::OpenRead($z.FullName); $n = $a.Entries | ForEach-Object { $_.FullName }; $a.Dispose()
           if ($n | Where-Object { $_ -match 'oo2core' }) { throw 'Oodle is in the zip - refused' }
           if (-not ($n -contains 'Charm.exe')) { throw 'no Charm.exe at the top of the zip' }
+          foreach ($d in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'vcomp140.dll', 'ThirdParty/vcruntime140.dll', 'ThirdParty/msvcp140.dll') { if (-not ($n -contains $d)) { throw "the Visual C++ runtime is not in the zip ($d) - fresh Windows PCs could not export" } }
           $ver = $z.Name -replace '^CharmCLI-(.+)-win-x64\.zip$', '$1'
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$ver") { throw "tag $env:GITHUB_REF_NAME does not match the version in the zip (v$ver)" }
           Write-Host "OK $($z.Name) $([math]::Round($z.Length / 1MB, 1)) MB"

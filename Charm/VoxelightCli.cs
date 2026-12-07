@@ -26,7 +26,7 @@ namespace Charm;
 
 public static class VoxelightCli
 {
-    public const string CliVersion = "44";      // cli44: the S.I.V.A. -> Voxelight rename (-voxelight, voxelight_export.json); cli43: -layout voxelight (<out>\<map>\<bubble> export\); cli42: Shadowkeep bubble names from the map's own string tables (no other map's text)
+    public const string CliVersion = "45";      // cli45: ships the Visual C++ runtime (fresh Windows could not export: FbxWrapperNative / DirectXTex); cli44: the S.I.V.A. -> Voxelight rename (-voxelight, voxelight_export.json); cli43: -layout voxelight (<out>\<map>\<bubble> export\); cli42: Shadowkeep bubble names from the map's own string tables (no other map's text)
     public const string CliVersion41Note = "41";      // cli41: Shadowkeep list - destination names as the game writes them, 5-7 digit hashes count as unnamed
     public const string CliVersion40Note = "40";      // cli40: shader bytecode must be DXBC (a stub for a hash the game no longer has is not written)
     public const string CliVersion39Note = "39";      // cli39: + terrain groups' baked AO (info.cfg TerrainAO + <map>_Terrain_ao.bin)
