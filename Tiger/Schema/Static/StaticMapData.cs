@@ -282,7 +282,10 @@ public class StaticMapData : Tag<SStaticMapData>
             foreach (SStaticMeshInstanceMap c in _tag.InstanceCounts)
             {
                 StaticMesh model = _tag.Statics[c.StaticIndex].Static;
-                scene.AddStaticInstancesToMesh(model.Hash, _tag.Instances.Skip(c.InstanceOffset).Take(c.InstanceCount).ToList());
+                // CharmCLI cli36: Shadowkeep copies carry their AO offset; the tag's identifier (0x78) picks its segment of the AO buffer
+                ulong aoId = Strategy.CurrentStrategy >= TigerStrategy.DESTINY2_SHADOWKEEP_2601 && Strategy.CurrentStrategy < TigerStrategy.DESTINY2_BEYONDLIGHT_3402
+                    && _tag.Unk98 is not null && _tag.Unk98.Hash32 != 0 && _tag.Unk98.Hash32 != TigerHash.InvalidHash32 ? _tag.Unk98.Hash32 : 0;
+                scene.AddStaticInstancesToMesh(model.Hash, _tag.Instances.Skip(c.InstanceOffset).Take(c.InstanceCount).ToList(), aoId);
             }
         }
 
@@ -368,6 +371,15 @@ public struct SStaticMeshInstanceTransform
     public Vector4 Rotation;
     public Vector3 Position;
     public Vector3 Scale;  // Only X is used as a global scale
+
+    // CharmCLI cli36 (Voxelight): the copy's baked vertex AO, read by the static vertex shader as t0[AOOffset + (AOFlags != 0 ? 0 : vertex id)]
+    // inside its map data tag's segment of the map's AO buffer (SStaticAmbientOcclusion). Found on Shadowkeep exports only.
+    [SchemaField(0x28, TigerStrategy.DESTINY2_SHADOWKEEP_2601)]
+    [SchemaField(TigerStrategy.DESTINY2_BEYONDLIGHT_3402, Obsolete = true)]
+    public uint AOOffset;
+    [SchemaField(0x2C, TigerStrategy.DESTINY2_SHADOWKEEP_2601)]
+    [SchemaField(TigerStrategy.DESTINY2_BEYONDLIGHT_3402, Obsolete = true)]
+    public uint AOFlags;   // 1 = one AO value for the whole copy
 }
 
 [SchemaStruct(TigerStrategy.DESTINY2_SHADOWKEEP_2601, 0x8080967D, 0x4)] //7D968080
@@ -657,6 +669,7 @@ public struct S80808AC8
     public DynamicArrayUnloaded<Vec4> Unk30; // Global Channel 102? Some type of sun/light rotation
 }
 
+[SchemaStruct(TigerStrategy.DESTINY2_SHADOWKEEP_2601, 0x80806F38, 0x18)] //386F8080  CharmCLI cli36 (from the game files: 80EA8D9C)
 [SchemaStruct(TigerStrategy.DESTINY2_BEYONDLIGHT_3402, 0x80806A40, 0x18)] //406A8080
 public struct SStaticAOResource
 {
@@ -664,6 +677,7 @@ public struct SStaticAOResource
     public FileHash MapAO;
 }
 
+[SchemaStruct(TigerStrategy.DESTINY2_SHADOWKEEP_2601, 0x80807268, 0x50)] //68728080  CharmCLI cli36 (80EA8D9B: AO_1 statics, AO_2 empty, AO_3 terrain?)
 [SchemaStruct(TigerStrategy.DESTINY2_BEYONDLIGHT_3402, 0x80806D19, 0x78)] //196D8080
 public struct SStaticAmbientOcclusion
 {
@@ -673,6 +687,7 @@ public struct SStaticAmbientOcclusion
     public DynamicStruct<SAmbientOcclusionBuffer> AO_3;
 }
 
+[NonSchemaStruct(TigerStrategy.DESTINY2_SHADOWKEEP_2601, 0x18)]   // CharmCLI cli36
 [NonSchemaStruct(TigerStrategy.DESTINY2_BEYONDLIGHT_3402, 0x18)]
 public struct SAmbientOcclusionBuffer
 {
@@ -681,6 +696,7 @@ public struct SAmbientOcclusionBuffer
     public DynamicArray<SStaticAmbientOcclusionMappings> Mappings;
 }
 
+[SchemaStruct(TigerStrategy.DESTINY2_SHADOWKEEP_2601, 0x8080726A, 0x10)] //6A728080  CharmCLI cli36 (u64 identifier, u32 start)
 [SchemaStruct(TigerStrategy.DESTINY2_BEYONDLIGHT_3402, 0x80806D21, 0x20)] //216D8080
 public struct SStaticAmbientOcclusionMappings
 {

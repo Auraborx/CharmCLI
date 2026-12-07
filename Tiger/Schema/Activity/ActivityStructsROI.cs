@@ -42,14 +42,22 @@ public struct S808006DB
     public int BubbleIndex;  // index to S8080410A in SActivity_ROI
 }
 
-[SchemaStruct(TigerStrategy.DESTINY1_RISE_OF_IRON, 0x8080087D, 0xAC)] //7D088080
+[SchemaStruct(TigerStrategy.DESTINY1_RISE_OF_IRON, 0x8080087D, 0xA0)] //7D088080
 public struct S8080087D
 {
     public StringHash BubbleName;
-    //[SchemaField(0x18)]
-    //public DynamicArray<S80800442> Unk18;
+    // cli14 (Voxelight, worked out on Venus): the same as D2's S808098C2 - Unk08 lists the rows of the bubble name table this bubble connects
+    // through (rows with Unk0C == 1, no bubble; each such row is listed by exactly the two bubbles it joins), Unk18 rows with Unk0C == 2 (areas)
+    [SchemaField(0x08)]
+    public DynamicArray<S80800442> Unk08;
+    public DynamicArray<S80800442> Unk18;
+    // 0x40..: boxes (Vector4 min / max pairs, game units)
+}
 
-    // Bunch of Vec4s for some reason
+[SchemaStruct(TigerStrategy.DESTINY1_RISE_OF_IRON, 0x80800442, 2)] //42048080
+public struct S80800442
+{
+    public short Unk00;
 }
 
 [SchemaStruct(TigerStrategy.DESTINY1_RISE_OF_IRON, 0x80800616, 0x68)] //16068080

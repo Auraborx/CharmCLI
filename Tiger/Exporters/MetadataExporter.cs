@@ -29,6 +29,7 @@ class MetadataScene
     private readonly ConcurrentDictionary<string, dynamic> _config = new();
     private readonly ExportType _exportType;
     private readonly DataExportType _dataExportType;
+    private readonly MemoryStream _ao = new();   // CharmCLI cli36: the copies' vertex AO, written as <MeshName>_ao.bin next to the cfg
 
     public MetadataScene(ExporterScene scene, Exporter.ExportEventArgs args)
     {
@@ -79,9 +80,25 @@ class MetadataScene
             }
         }
 
+        // CharmCLI cli39 (Voxelight): each terrain group's baked AO (the terrain vertex shader reads t1[vertex id + the group's offset]). Charm's
+        // FBX route (FbxExporter.AddVertexAO) never reaches FBX files that already exist, so it goes in <MeshName>_ao.bin like the statics' AO:
+        // TerrainAO[terrain hash][group index] = [offset, count], one byte per vertex of <hash>_<group>.fbx.
+        foreach (ExporterMesh mesh in scene.TerrainMeshes)
+        {
+            byte[]? tao = VoxelightStaticAO.ForTerrain(mesh);
+            if (tao is null) continue;
+            _config.TryAdd("TerrainAO", new Dictionary<string, Dictionary<string, long[]>>());
+            var byHash = (Dictionary<string, Dictionary<string, long[]>>)_config["TerrainAO"];
+            if (!byHash.TryGetValue(mesh.Hash, out var byGroup)) { byGroup = new(); byHash[mesh.Hash] = byGroup; }
+            byGroup[mesh.Index.ToString()] = new[] { _ao.Length, (long)tao.Length };
+            _ao.Write(tao, 0, tao.Length);
+        }
+
+        Dictionary<string, ExporterMesh> staticMeshes = new();   // CharmCLI cli36: each static model's exported parts, for its copies' AO
+        foreach (ExporterMesh m in scene.StaticMeshes) staticMeshes.TryAdd(m.Hash, m);
         foreach (KeyValuePair<string, List<Transform>> meshInstanced in scene.StaticMeshInstances)
         {
-            AddInstanced(meshInstanced.Key, meshInstanced.Value);
+            AddInstanced(meshInstanced.Key, meshInstanced.Value, staticMeshes.GetValueOrDefault(meshInstanced.Key));
         }
         foreach (KeyValuePair<string, List<Transform>> meshInstanced in scene.EntityInstances)
         {
@@ -160,7 +177,13 @@ class MetadataScene
         }
     }
 
-    public void AddInstanced(string meshHash, List<Transform> transforms)
+    /// <summary>Lists a model's copies in the cfg.</summary>
+    /// Precondition:  transforms are meshHash's copies; mesh is that static model as exported, or null (entities, or not in this scene).
+    /// Postcondition: one JsonInstance per copy under Instances[meshHash]; a copy with baked vertex AO (CharmCLI cli36) also gets
+    ///                AO = [offset, count] in <MeshName>_ao.bin (one byte per FBX vertex) and AOOne = true when count is 1 for the whole copy;
+    ///                AOStride = 4 for a decorator copy (cli37: its entry is 4 equal bytes, read by the shader as RGBA); DecoColor = a decorator
+    ///                copy's decoded per-copy colour (cli38).
+    public void AddInstanced(string meshHash, List<Transform> transforms, ExporterMesh? mesh = null)
     {
         if (!_config["Instances"].ContainsKey(meshHash))
         {
@@ -168,12 +191,19 @@ class MetadataScene
         }
         foreach (Transform transform in transforms)
         {
+            var (ao, aoStride) = VoxelightStaticAO.ForCopy(mesh, transform);     // (decorator copies: no mesh, one value)
+            long[]? aoAt = null;
+            if (ao is not null) { aoAt = new[] { _ao.Length, (long)ao.Length }; _ao.Write(ao, 0, ao.Length); }
             _config["Instances"][meshHash].Add(new JsonInstance
             {
                 Translation = new[] { transform.Position.X, transform.Position.Y, transform.Position.Z },
                 Rotation = new[] { transform.Quaternion.X, transform.Quaternion.Y, transform.Quaternion.Z, transform.Quaternion.W },
                 Scale = new[] { transform.Scale.X, transform.Scale.Y, transform.Scale.Z },
-                Order = transform.Order
+                Order = transform.Order,
+                AO = aoAt,
+                AOOne = ao is not null && transform.AOOne ? true : null,
+                AOStride = ao is not null && aoStride != 1 ? aoStride : null,
+                DecoColor = transform.DecoColor
             });
         }
     }
@@ -217,6 +247,8 @@ class MetadataScene
             File.WriteAllText($"{path}/{_config["MeshName"]}_info.cfg", s);
         else
             File.WriteAllText($"{path}/info.cfg", s);
+        if (_ao.Length > 0)   // CharmCLI cli36: the copies' vertex AO (offsets in the cfg's Instances[..].AO)
+            File.WriteAllBytes(_config.ContainsKey("MeshName") ? $"{path}/{_config["MeshName"]}_ao.bin" : $"{path}/ao.bin", _ao.ToArray());
     }
 
     public struct JsonPart
@@ -233,6 +265,10 @@ class MetadataScene
         public float[] Rotation;  // Quaternion
         public float[] Scale;
         public float Order;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long[]? AO;     // CharmCLI cli36: [offset, count] in <MeshName>_ao.bin
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public bool? AOOne;    // CharmCLI cli36: one AO value for the whole copy
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public float[]? DecoColor;  // CharmCLI cli38: a decorator copy's decoded per-copy colour (4 values)
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? AOStride;  // CharmCLI cli37: the AO buffer's entry size when not 1 (decorators: 4 equal bytes, RGBA)
     }
 
     public struct JsonMisc

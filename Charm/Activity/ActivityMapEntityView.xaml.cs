@@ -412,7 +412,7 @@ public partial class ActivityMapEntityView : UserControl
 
         Parallel.ForEach(dataTables, data =>
         {
-            var swDt = System.Diagnostics.Stopwatch.StartNew();   // CharmCLI: timed (SivaTimes)
+            var swDt = System.Diagnostics.Stopwatch.StartNew();   // CharmCLI: timed (VoxelightTimes)
             if (Strategy.IsD1() && data.GetReferenceHash().Hash32 == 0x808003F6)
             {
                 List<SMapDataEntry> dataEntries = FileResourcer.Get().GetSchemaTag<S808003F6>(data).TagData.EntityComponent.CollapseIntoDataEntry();
@@ -431,7 +431,7 @@ public partial class ActivityMapEntityView : UserControl
             else
             {
                 Tag<SMapDataTable> dataTable = FileResourcer.Get().GetSchemaTag<SMapDataTable>(data);
-                SivaParallel.ForEach(dataTable.TagData.DataEntries, entry =>   // CharmCLI: entries on several cores with -siva (was .ForEach)
+                VoxelightParallel.ForEach(dataTable.TagData.DataEntries, entry =>   // CharmCLI: entries on several cores with -voxelight (was .ForEach)
                 {
                     var swE = System.Diagnostics.Stopwatch.StartNew();   // CharmCLI timing
                     Entity entity = FileResourcer.Get().GetFile<Entity>(entry.Entity.Hash);
@@ -439,7 +439,7 @@ public partial class ActivityMapEntityView : UserControl
                     {
                         entitiesScene.AddMapEntity(entry);
                         entity.SaveMaterialsFromParts(entitiesScene, entity.Load(ExportDetailLevel.MostDetailed));
-                        SivaTimes.Add("    entry: entity with geometry", swE);
+                        VoxelightTimes.Add("    entry: entity with geometry", swE);
                     }
                     else
                     {
@@ -509,6 +509,10 @@ public partial class ActivityMapEntityView : UserControl
                                 decals.MapDecals.LoadIntoExporter(entitiesScene);
                             break;
 
+                        case SStaticAOResource AO:          // CharmCLI cli37: the decorators' AO (VoxelightStaticAO) - this phase's global scene is a new one
+                            globalScene.AddToGlobalScene(AO);
+                            break;
+
                         case SDecoratorMapResource decorator:
                             decorator.Decorator?.Load();
                             if (decorator.Decorator is not null)
@@ -553,10 +557,10 @@ public partial class ActivityMapEntityView : UserControl
                         default:
                             break;
                     }
-                    } finally { if (res != null) SivaTimes.Add($"    entry: {res.GetType().Name}", swE); }   // CharmCLI timing
+                    } finally { if (res != null) VoxelightTimes.Add($"    entry: {res.GetType().Name}", swE); }   // CharmCLI timing
                 });
             }
-            if (swDt.Elapsed.TotalSeconds > 1) SivaTimes.Add($"  reading: data table {data} (over 1 s)", swDt);   // CharmCLI: timed
+            if (swDt.Elapsed.TotalSeconds > 1) VoxelightTimes.Add($"  reading: data table {data} (over 1 s)", swDt);   // CharmCLI: timed
         });
     }
 

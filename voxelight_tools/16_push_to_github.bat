@@ -1,5 +1,5 @@
 @echo off
-rem CharmCLI (S.I.V.A.): puts this fork on YOUR GitHub (branch siva-cli). Run it once after making the fork on github.com,
+rem CharmCLI (Voxelight): puts this fork on YOUR GitHub (branch voxelight-cli). Run it once after making the fork on github.com,
 rem and again whenever CharmCLI changed (it commits everything that changed and pushes it).
 cd /d "%~dp0.."
 where git >nul 2>nul
@@ -19,16 +19,18 @@ git remote remove mine >nul 2>nul
 git remote add mine %URL%.git
 rem this fork's own release workflow instead of upstream Charm's (those would fail / try to publish Charm itself)
 if not exist .github\workflows mkdir .github\workflows
-copy /y siva_tools\new_workflows\release-charmcli.yml .github\workflows\release-charmcli.yml >nul
+copy /y voxelight_tools\new_workflows\release-charmcli.yml .github\workflows\release-charmcli.yml >nul
 git rm -q --ignore-unmatch .github/workflows/dotnet.yml .github/workflows/release-please.yml .github/workflows/super-linter.yml
 rem Oodle is never published (it stays on your disk for your own builds)
 git rm -q --cached --ignore-unmatch Charm/ThirdParty/oo2core_3_win64.dll Charm/ThirdParty/oo2core_9_win64.dll
+rem (2026-12-07: the branch was called siva-cli before the rename - push it under its new name)
+for /f %%b in ('git branch --show-current') do if "%%b"=="siva-cli" git branch -m siva-cli voxelight-cli
 git add -A
-git commit -q -m "CharmCLI for S.I.V.A.: -siva list / export / bubbles, speed work, own FBX writer, release workflow"
-git push -u mine siva-cli
+git commit -q -m "CharmCLI for Voxelight: -voxelight list / export / bubbles, speed work, own FBX writer, release workflow"
+git push -u mine voxelight-cli
 if errorlevel 1 (echo PUSH FAILED - copy the lines above to Claude. & goto end)
 echo.
-echo Done: your fork has the branch siva-cli. Next: step 4 of the walkthrough (switch on Actions on GitHub).
+echo Done: your fork has the branch voxelight-cli. Next: step 4 of the walkthrough (switch on Actions on GitHub).
 :end
 echo.
 pause

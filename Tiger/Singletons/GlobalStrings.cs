@@ -116,7 +116,7 @@ public class GlobalStrings : Strategy.StrategistSingleton<GlobalStrings>
     }
 
     private readonly ConcurrentDictionary<StringHash, List<StringBiasView>> _strings = new();
-    private readonly ConcurrentBag<TigerHash> _addedLocalizedStrings = new();
+    private readonly ConcurrentDictionary<uint, byte> _addedLocalizedStrings = new();     // Voxelight cli29: was a bag (two threads could add one container twice)
     private readonly ConcurrentBag<TigerHash> _localizedStringsBias = new();
 
     protected override void Initialise()
@@ -164,6 +164,7 @@ public class GlobalStrings : Strategy.StrategistSingleton<GlobalStrings>
     protected override void Reset()
     {
         _strings.Clear();
+        _addedLocalizedStrings.Clear();
         _localizedStringsBias.Clear();
     }
 
@@ -181,22 +182,65 @@ public class GlobalStrings : Strategy.StrategistSingleton<GlobalStrings>
     {
         if (_strings.TryGetValue(hash, out List<StringBiasView>? sv))
         {
-            if (!_localizedStringsBias.IsEmpty)
+            lock (sv)
             {
-                StringBiasView bias = sv.Find(s => _localizedStringsBias.Contains(s.ContainerHash));
-                if (!string.IsNullOrEmpty(bias.String))
+                if (!_localizedStringsBias.IsEmpty)
                 {
-                    return bias.String;
+                    StringBiasView bias = sv.Find(s => _localizedStringsBias.Contains(s.ContainerHash));
+                    if (!string.IsNullOrEmpty(bias.String))
+                    {
+                        return bias.String;
+                    }
                 }
-            }
 
-            return sv[0].String;
+                return FirstByContainer(sv).String;
+            }
         }
         else if (Wordlist.Strings.TryGetValue(hash.Hash32, out string value))
             return value;
 
         return hash;
         //return hash.Reverse();
+    }
+
+    // Voxelight cli29: two string containers can hold different text under the same string hash (D1: 'Ishtar Commons' / 'Tower Plaza').  The
+    // containers are read on several threads, so the one stored first - which this used to return - changed from run to run, and so did names.
+    // Now: the text of the container with the lowest hash (the same every run), or of the first of the given containers that has it.
+    static StringBiasView FirstByContainer(List<StringBiasView> sv)
+    {
+        StringBiasView best = sv[0];
+        for (int i = 1; i < sv.Count; i++) if (sv[i].ContainerHash.Hash32 < best.ContainerHash.Hash32) best = sv[i];
+        return best;
+    }
+
+    /// <summary>Voxelight cli29: the text of a string hash, taken from the first of these containers (in this order) that has it, else as GetString</summary>
+    public string GetStringPreferring(StringHash hash, IReadOnlyList<uint> containers)
+    {
+        if (containers.Count > 0 && _strings.TryGetValue(hash, out List<StringBiasView>? sv))
+            lock (sv)
+                foreach (uint c in containers)
+                    foreach (StringBiasView v in sv)
+                        if (v.ContainerHash.Hash32 == c && !string.IsNullOrEmpty(v.String)) return v.String;
+        return GetString(hash);
+    }
+
+    /// <summary>Voxelight cli42: as GetStringPreferring, but a text found only in one of the `avoid` containers (other maps' own string tables) is not
+    /// used: then the lowest container hash of the rest, else the hash itself.  (Shadowkeep: the Tangled Shore showed the Moon's 'Scarlet Keep'.)</summary>
+    public string GetStringOwn(StringHash hash, IReadOnlyList<uint> prefer, ISet<uint> avoid)
+    {
+        if (_strings.TryGetValue(hash, out List<StringBiasView>? sv))
+            lock (sv)
+            {
+                foreach (uint c in prefer)
+                    foreach (StringBiasView v in sv)
+                        if (v.ContainerHash.Hash32 == c && !string.IsNullOrEmpty(v.String)) return v.String;
+                StringBiasView? best = null;
+                foreach (StringBiasView v in sv)
+                    if (!avoid.Contains(v.ContainerHash.Hash32) && !string.IsNullOrEmpty(v.String) && (best is null || v.ContainerHash.Hash32 < best.Value.ContainerHash.Hash32)) best = v;
+                if (best is not null) return best.Value.String;
+                return $"{hash}";
+            }
+        return GetString(hash);
     }
 
     /// <summary>
@@ -211,23 +255,20 @@ public class GlobalStrings : Strategy.StrategistSingleton<GlobalStrings>
 
     public void AddStrings(LocalizedStrings? localizedStrings)
     {
-        if (localizedStrings == null || _addedLocalizedStrings.Contains(localizedStrings.Hash))
+        if (localizedStrings == null || !_addedLocalizedStrings.TryAdd(localizedStrings.Hash.Hash32, 0))
         {
             return;
         }
 
-        _addedLocalizedStrings.Add(localizedStrings.Hash);
         localizedStrings.GetAllStringViews().ForEach(s =>
         {
-            if (!_strings.ContainsKey(s.StringHash))
-            {
-                _strings.TryAdd(s.StringHash, new List<StringBiasView>());
-            }
-            _strings[s.StringHash].Add(new StringBiasView
-            {
-                String = s.RawString,
-                ContainerHash = localizedStrings.Hash
-            });
+            List<StringBiasView> sv = _strings.GetOrAdd(s.StringHash, _ => new List<StringBiasView>());     // Voxelight cli29: one list, locked (threads)
+            lock (sv)
+                sv.Add(new StringBiasView
+                {
+                    String = s.RawString,
+                    ContainerHash = localizedStrings.Hash
+                });
         });
     }
 

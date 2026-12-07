@@ -1,10 +1,10 @@
-// CharmCLI (S.I.V.A.): where an export spends its time. Parts add their seconds here; the -siva CLI prints them ("PART <seconds> <count> <name>").
+// CharmCLI (Voxelight): where an export spends its time. Parts add their seconds here; the -voxelight CLI prints them ("PART <seconds> <count> <name>").
 using System.Collections.Concurrent;
 using System.Diagnostics;
 
 namespace Tiger.Exporters;
 
-public static class SivaTimes
+public static class VoxelightTimes
 {
     private static readonly ConcurrentDictionary<string, (double Seconds, long Count)> _parts = new();
 

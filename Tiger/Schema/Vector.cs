@@ -20,6 +20,12 @@ public struct Transform
     public Vector4 Quaternion { get; set; } = Vector4.Quaternion;
     public Vector3 Scale { get; set; } = Vector3.One;
     public float Order { get; set; }
+
+    // CharmCLI cli36 (Voxelight): the copy's baked vertex AO - set for Shadowkeep static map copies only (VoxelightStaticAO reads the values).
+    public ulong AOId { get; set; } = 0;        // its static map data tag's AO identifier (0 = no AO)
+    public uint AOOffset { get; set; } = 0;     // the copy's offset in that tag's AO segment (a vertex index)
+    public bool AOOne { get; set; } = false;    // one AO value for the whole copy (no vertex index added)
+    public float[]? DecoColor { get; set; } = null;   // CharmCLI cli38: a decorator copy's decoded per-copy colour (the vertex shader's TEXCOORD7 after its scale / offset)
 }
 
 /// <summary>

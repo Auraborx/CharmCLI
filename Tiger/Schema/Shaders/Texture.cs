@@ -318,18 +318,18 @@ public class Texture : TigerReferenceFile<STextureHeader>
             return;
         }
 
-        // CharmCLI -texfile dds (S.I.V.A. 2.17+): the texture exactly as the game stores it (still compressed: no unpacking, no PNG) - unless it has
+        // CharmCLI -texfile dds (Voxelight 2.17+): the texture exactly as the game stores it (still compressed: no unpacking, no PNG) - unless it has
         // to be shrunk (-maxtex), or is a cubemap / volume / array slice (those keep the PNG path)
-        if (Tiger.Exporters.SivaParallel.RawDds && index == 0 && !IsCubemap() && !IsVolume() && _tag.ArraySize <= 1
-            && (Tiger.Exporters.SivaParallel.MaxTex <= 0 || Math.Max(_tag.Width, _tag.Height) <= Tiger.Exporters.SivaParallel.MaxTex))
+        if (Tiger.Exporters.VoxelightParallel.RawDds && index == 0 && !IsCubemap() && !IsVolume() && _tag.ArraySize <= 1
+            && (Tiger.Exporters.VoxelightParallel.MaxTex <= 0 || Math.Max(_tag.Width, _tag.Height) <= Tiger.Exporters.VoxelightParallel.MaxTex))
         {
             var swDds = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 File.WriteAllBytes(savePath + ".dds", GetDDSBytes(_tag.GetFormat()));
                 string png = savePath + ".png";
-                if (File.Exists(png)) File.Delete(png);                // (an older export's PNG of it: S.I.V.A. would read that first)
-                Tiger.Exporters.SivaTimes.Add("    texture: written as DDS (as the game stores it)", swDds);
+                if (File.Exists(png)) File.Delete(png);                // (an older export's PNG of it: Voxelight would read that first)
+                Tiger.Exporters.VoxelightTimes.Add("    texture: written as DDS (as the game stores it)", swDds);
                 return;
             }
             catch (Exception e) { Log.Error($"[CharmCLI] {Hash} as DDS: {e.Message} - saving it as PNG"); }
@@ -337,10 +337,10 @@ public class Texture : TigerReferenceFile<STextureHeader>
 
         var swRead = System.Diagnostics.Stopwatch.StartNew();
         ScratchImage simg = GetScratchImage(index: index);
-        Tiger.Exporters.SivaTimes.Add("    texture: read + decode (game data, BC decompress)", swRead);
-        if (Tiger.Exporters.SivaParallel.MaxTex > 0 && !IsCubemap() && !IsVolume())       // CharmCLI -maxtex: shrink big textures (aspect kept)
+        Tiger.Exporters.VoxelightTimes.Add("    texture: read + decode (game data, BC decompress)", swRead);
+        if (Tiger.Exporters.VoxelightParallel.MaxTex > 0 && !IsCubemap() && !IsVolume())       // CharmCLI -maxtex: shrink big textures (aspect kept)
         {
-            TexMetadata md = simg.GetMetadata(); int big = Math.Max(md.Width, md.Height), cap = Tiger.Exporters.SivaParallel.MaxTex;
+            TexMetadata md = simg.GetMetadata(); int big = Math.Max(md.Width, md.Height), cap = Tiger.Exporters.VoxelightParallel.MaxTex;
             if (big > cap)
             {
                 var swR = System.Diagnostics.Stopwatch.StartNew();
@@ -350,7 +350,7 @@ public class Texture : TigerReferenceFile<STextureHeader>
                 while (Math.Max(w, h) / (k * 2) >= cap && w % (k * 2) == 0 && h % (k * 2) == 0) k *= 2;
                 if (k > 1)
                 {
-                    ScratchImage? boxed = SivaBoxShrink(simg, k);
+                    ScratchImage? boxed = VoxelightBoxShrink(simg, k);
                     if (boxed != null) { simg.Dispose(); simg = boxed; w /= k; h /= k; }
                 }
                 if (Math.Max(w, h) > cap)
@@ -359,7 +359,7 @@ public class Texture : TigerReferenceFile<STextureHeader>
                     ScratchImage small = simg.Resize(nw, nh, TEX_FILTER_FLAGS.LINEAR | TEX_FILTER_FLAGS.FORCE_NON_WIC);
                     simg.Dispose(); simg = small;
                 }
-                Tiger.Exporters.SivaTimes.Add("    texture: shrink (-maxtex)", swR);
+                Tiger.Exporters.VoxelightTimes.Add("    texture: shrink (-maxtex)", swR);
             }
         }
         if (ConfigSubsystem.Get().GetSBoxExportEnabled()) // TODO make not shit
@@ -383,7 +383,7 @@ public class Texture : TigerReferenceFile<STextureHeader>
     }
 
     // CharmCLI: k x k box average of an 8-bit 4-channel 2D image (B8G8R8A8 / R8G8B8A8, sRGB or not); null for any other format
-    private static unsafe ScratchImage? SivaBoxShrink(ScratchImage src, int k)
+    private static unsafe ScratchImage? VoxelightBoxShrink(ScratchImage src, int k)
     {
         DirectXTexNet.Image si = src.GetImage(0);
         if (si.Format is not (DXGI_FORMAT.B8G8R8A8_UNORM or DXGI_FORMAT.B8G8R8A8_UNORM_SRGB or DXGI_FORMAT.R8G8B8A8_UNORM or DXGI_FORMAT.R8G8B8A8_UNORM_SRGB)) return null;

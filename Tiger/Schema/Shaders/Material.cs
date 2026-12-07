@@ -47,7 +47,7 @@ namespace Tiger.Schema.Shaders
         {
             if (Strategy.IsD1())
             {
-                if (SivaParallel.DumpD1Shaders && Pixel.Shader != null && Pixel.Shader.Hash.IsValid())   // CharmCLI -d1shaders
+                if (VoxelightParallel.DumpD1Shaders && Pixel.Shader != null && Pixel.Shader.Hash.IsValid())   // CharmCLI -d1shaders
                 {
                     try { Pixel.Shader.DumpRaw($"{saveDirectory}/Shaders/PS4", "PS"); }
                     catch (Exception e) { Log.Error($"-d1shaders: pixel shader {Pixel.Shader.Hash}: {e.Message}"); }
@@ -60,13 +60,31 @@ namespace Tiger.Schema.Shaders
             if (!_config.GetSaveShaderHLSL() && !_config.GetSBoxExportEnabled() && !fromMaterialViewer)
                 return;
 
-            if (Pixel.Shader != null && Pixel.Shader.Hash.IsValid())
+            if (Pixel.Shader != null && Pixel.Shader.Hash.IsValid() && VoxelightParallel.BytecodeOnly && !_config.GetSBoxExportEnabled() && !_config.GetUnrealInteropEnabled())
+            {
+                // CharmCLI cli35: the bytecode only (Voxelight runs it; the 3Dmigoto decompile is the slow part of a shader export)
+                try
+                {
+                    Directory.CreateDirectory($"{saveDirectory}/Shaders/HLSL");
+                    string dxbcOnly = $"{saveDirectory}/Shaders/HLSL/PS_{Pixel.Shader.Hash}.dxbc";
+                    if (!File.Exists(dxbcOnly)) { byte[] bytecode = Pixel.Shader.GetBytecode(); if (bytecode.Length > 0) File.WriteAllBytes(dxbcOnly, bytecode); }
+                }
+                catch (IOException e) { Log.Error(e.Message); }
+            }
+            else if (Pixel.Shader != null && Pixel.Shader.Hash.IsValid())
             {
                 try
                 {
                     string pixel = Pixel.Shader.Decompile($"ps{Pixel.Shader.Hash}");
                     Directory.CreateDirectory($"{saveDirectory}/Shaders/HLSL");
                     File.WriteAllText($"{saveDirectory}/Shaders/HLSL/PS_{Pixel.Shader.Hash}.hlsl", pixel);
+                    // CharmCLI cli32 (Voxelight map 2 step 6): the compiled bytecode too, which Voxelight's DXBC reader runs (keeps integer bits the HLSL loses)
+                    string dxbcPath = $"{saveDirectory}/Shaders/HLSL/PS_{Pixel.Shader.Hash}.dxbc";
+                    if (!File.Exists(dxbcPath))
+                    {
+                        byte[] bytecode = Pixel.Shader.GetBytecode();
+                        if (bytecode.Length > 0) File.WriteAllBytes(dxbcPath, bytecode);
+                    }
 
                     if (_config.GetUnrealInteropEnabled())
                     {
@@ -104,7 +122,7 @@ namespace Tiger.Schema.Shaders
         {
             if (Strategy.IsD1())
             {
-                if (SivaParallel.DumpD1Shaders && Vertex.Shader != null && Vertex.Shader.Hash.IsValid())   // CharmCLI -d1shaders
+                if (VoxelightParallel.DumpD1Shaders && Vertex.Shader != null && Vertex.Shader.Hash.IsValid())   // CharmCLI -d1shaders
                 {
                     try { Vertex.Shader.DumpRaw($"{saveDirectory}/PS4", "VS"); }
                     catch (Exception e) { Log.Error($"-d1shaders: vertex shader {Vertex.Shader.Hash}: {e.Message}"); }
@@ -117,13 +135,26 @@ namespace Tiger.Schema.Shaders
             if (!_config.GetSaveShaderHLSL() && !_config.GetSBoxExportEnabled() && !fromMaterialViewer)
                 return;
 
-            if (Vertex.Shader != null && Vertex.Shader.Hash.IsValid())
+            if (Vertex.Shader != null && Vertex.Shader.Hash.IsValid() && VoxelightParallel.BytecodeOnly)
+            {
+                try                                                  // CharmCLI cli35: the bytecode only (see SavePixelShader)
+                {
+                    Directory.CreateDirectory($"{saveDirectory}/HLSL");
+                    string vsOnly = $"{saveDirectory}/HLSL/VS_{Vertex.Shader.Hash}.dxbc";
+                    if (!File.Exists(vsOnly)) { byte[] b = Vertex.Shader.GetBytecode(); if (b.Length > 0) File.WriteAllBytes(vsOnly, b); }
+                }
+                catch (IOException e) { Log.Error(e.Message); }
+            }
+            else if (Vertex.Shader != null && Vertex.Shader.Hash.IsValid())
             {
                 try
                 {
                     string vertex = Vertex.Shader.Decompile($"vs{Vertex.Shader.Hash}");
                     Directory.CreateDirectory($"{saveDirectory}/HLSL");
                     File.WriteAllText($"{saveDirectory}/HLSL/VS_{Vertex.Shader.Hash}.hlsl", vertex);
+                    // CharmCLI cli34 (Voxelight map 2 step 6): the vertex shader's bytecode too (Voxelight reads its vertex colour pass-through from it)
+                    string vsb = $"{saveDirectory}/HLSL/VS_{Vertex.Shader.Hash}.dxbc";
+                    if (!File.Exists(vsb)) { byte[] b = Vertex.Shader.GetBytecode(); if (b.Length > 0) File.WriteAllBytes(vsb, b); }
                 }
                 catch (IOException e)  // threading error
                 {
@@ -149,9 +180,9 @@ namespace Tiger.Schema.Shaders
 
             if (Pixel.Shader != null)
             {
-                var swPs = System.Diagnostics.Stopwatch.StartNew();          // CharmCLI: timed (SivaTimes)
+                var swPs = System.Diagnostics.Stopwatch.StartNew();          // CharmCLI: timed (VoxelightTimes)
                 SavePixelShader($"{saveDirectory}", fromMaterialViewer);
-                Tiger.Exporters.SivaTimes.Add("  material: pixel shader decompile + save", swPs);
+                Tiger.Exporters.VoxelightTimes.Add("  material: pixel shader decompile + save", swPs);
 
                 ShaderDetails psCB = new();
                 psCB.Hash = Pixel.Shader.Hash;
@@ -187,13 +218,13 @@ namespace Tiger.Schema.Shaders
                     });
 
                     string savePath = $"{saveDirectory}/Textures/{texture.Texture.Hash}";
-                    if (!SivaParallel.RewriteTextures && (File.Exists($"{savePath}.{TextureExporter.GetExtension(_config.GetOutputTextureFormat())}") || (SivaParallel.RawDds && File.Exists($"{savePath}.dds"))))
+                    if (!VoxelightParallel.RewriteTextures && (File.Exists($"{savePath}.{TextureExporter.GetExtension(_config.GetOutputTextureFormat())}") || (VoxelightParallel.RawDds && File.Exists($"{savePath}.dds"))))
                         continue;
 
-                    if (SivaParallel.Enabled) { SivaParallel.Queue(texture.Texture, savePath); continue; }   // CharmCLI: saved later, in parallel
+                    if (VoxelightParallel.Enabled) { VoxelightParallel.Queue(texture.Texture, savePath); continue; }   // CharmCLI: saved later, in parallel
                     var swTx = System.Diagnostics.Stopwatch.StartNew();
                     texture.Texture.SavetoFile(savePath);
-                    Tiger.Exporters.SivaTimes.Add("  material: texture save", swTx);
+                    Tiger.Exporters.VoxelightTimes.Add("  material: texture save", swTx);
                 }
 
                 psCB.TileTextureDetails = new();
@@ -268,10 +299,10 @@ namespace Tiger.Schema.Shaders
                     });
 
                     string savePath = $"{saveDirectory}/Textures/{texture.Texture.Hash}";
-                    if (!SivaParallel.RewriteTextures && (File.Exists($"{savePath}.{TextureExporter.GetExtension(_config.GetOutputTextureFormat())}") || (SivaParallel.RawDds && File.Exists($"{savePath}.dds"))))
+                    if (!VoxelightParallel.RewriteTextures && (File.Exists($"{savePath}.{TextureExporter.GetExtension(_config.GetOutputTextureFormat())}") || (VoxelightParallel.RawDds && File.Exists($"{savePath}.dds"))))
                         continue;
 
-                    if (SivaParallel.Enabled) { SivaParallel.Queue(texture.Texture, savePath); continue; }   // CharmCLI: saved later, in parallel
+                    if (VoxelightParallel.Enabled) { VoxelightParallel.Queue(texture.Texture, savePath); continue; }   // CharmCLI: saved later, in parallel
                     texture.Texture.SavetoFile($"{saveDirectory}/Textures/{texture.Texture.Hash}");
                 }
 

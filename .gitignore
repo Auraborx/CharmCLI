@@ -281,15 +281,24 @@ FakesAssemblies/
 .vscode/tasks.json
 .vscode/launch.json
 
-# ---- CharmCLI (S.I.V.A.) ----
-# Oodle is never published in this fork (S.I.V.A. uses the user's copy from the game / Charm)
+# ---- CharmCLI (Voxelight) ----
+# Oodle is never published in this fork (Voxelight uses the user's copy from the game / Charm)
 Charm/ThirdParty/oo2core*.dll
-# what the siva_tools test .bat files leave behind
+# what the voxelight_tools test .bat files leave behind
 /dist/
-/siva_tools/export_*/
-/siva_tools/fbx_samples/
-/siva_tools/*_log.txt
-/siva_tools/*.json
-/siva_tools/charm_dir.txt
-/siva_tools/github_url.txt
-/siva_tools/patches/
+/voxelight_tools/export_*/
+/voxelight_tools/fbx_samples/
+/voxelight_tools/*_log.txt
+/voxelight_tools/*.json
+/voxelight_tools/charm_dir.txt
+/voxelight_tools/github_url.txt
+/voxelight_tools/patches/
+
+# 2026-12-07 (release check): game-data dumps from investigating maps - EXTRACTED DESTINY DATA, never published - and the dumps' own tools / outputs
+/voxelight_tools/havok_*/
+/voxelight_tools/tagdump_*/
+*.hkx
+/voxelight_tools/old/
+/voxelight_tools/gear_*.txt
+/voxelight_tools/list_compare.txt
+/voxelight_tools/list_fixed_check.txt

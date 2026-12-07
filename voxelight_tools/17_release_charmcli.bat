@@ -1,13 +1,13 @@
 @echo off
-rem CharmCLI (S.I.V.A.): makes a release. Tags the current commit v3.3.8-cli<N> (N = CliVersion in Charm\SivaCli.cs) and pushes the tag:
+rem CharmCLI (Voxelight): makes a release. Tags the current commit v3.3.8-cli<N> (N = CliVersion in Charm\VoxelightCli.cs) and pushes the tag:
 rem GitHub then builds CharmCLI (about 10 minutes, Actions tab) and makes a DRAFT release - press Publish on it.
 cd /d "%~dp0.."
 where git >nul 2>nul
 if errorlevel 1 (echo Git is not installed. & goto end)
-for /f "tokens=2 delims==" %%a in ('findstr /c:"CliVersion =" Charm\SivaCli.cs') do set V=%%a
-set V=%V:"=%
-set V=%V:;=%
-set V=%V: =%
+rem (2026-12-07: only the number - the whole line carried its comment, whose <out>\<map> the command line read as files: "cannot find the file")
+set V=
+for /f %%a in ('powershell -NoProfile -Command "if ((Get-Content Charm\VoxelightCli.cs -Raw) -match 'CliVersion = .(\d+).') { $Matches[1] }"') do set V=%%a
+if "%V%"=="" (echo Could not read CliVersion from Charm\VoxelightCli.cs - copy this to Claude. & goto end)
 set TAG=v3.3.8-cli%V%
 echo Release %TAG%
 git status --porcelain | findstr /r "." >nul

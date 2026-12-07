@@ -1,9 +1,9 @@
-# CharmCLI (S.I.V.A.): makes the release zip  dist\CharmCLI-<version>-win-x64.zip  (+ .sha256) - a self-contained build (no .NET install
-# needed) WITHOUT Oodle (oo2core_*.dll: S.I.V.A. never ships it; CharmCLI loads the user's copy, -oodle). Also used by the GitHub workflow.
+# CharmCLI (Voxelight): makes the release zip  dist\CharmCLI-<version>-win-x64.zip  (+ .sha256) - a self-contained build (no .NET install
+# needed) WITHOUT Oodle (oo2core_*.dll: Voxelight never ships it; CharmCLI loads the user's copy, -oodle). Also used by the GitHub workflow.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-$cli = [regex]::Match((Get-Content 'Charm\SivaCli.cs' -Raw), 'CliVersion = "(\d+)"').Groups[1].Value
+$cli = [regex]::Match((Get-Content 'Charm\VoxelightCli.cs' -Raw), 'CliVersion = "(\d+)"').Groups[1].Value
 $charm = if ($env:CHARM_VERSION) { $env:CHARM_VERSION } else { '3.3.8' }
 $ver = "$charm-cli$cli"
 $out = Join-Path $root 'dist\CharmCLI'
@@ -21,7 +21,7 @@ if (-not (Test-Path (Join-Path $out 'Charm.exe'))) { throw 'no Charm.exe in the 
 if (Get-ChildItem $out -Recurse -Filter 'oo2core*' ) { throw 'Oodle is still in the publish folder' }
 # source and licence (GPLv3: the zip says where its source is)
 Copy-Item 'LICENSE' (Join-Path $out 'LICENSE.txt') -ErrorAction SilentlyContinue
-Set-Content (Join-Path $out 'CHARMCLI_README.txt') "CharmCLI $ver - S.I.V.A.'s copy of Charm (MontagueM/Charm, GPLv3) without a window.`r`nSource: the CharmCLI repository (branch siva-cli).`r`nOodle (oo2core_*_win64.dll) is NOT included: it comes with the game / with Charm."
+Set-Content (Join-Path $out 'CHARMCLI_README.txt') "CharmCLI $ver - Voxelight's copy of Charm (MontagueM/Charm, GPLv3) without a window.`r`nSource: the CharmCLI repository (branch voxelight-cli).`r`nOodle (oo2core_*_win64.dll) is NOT included: it comes with the game / with Charm."
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -CompressionLevel Optimal
 $h = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()

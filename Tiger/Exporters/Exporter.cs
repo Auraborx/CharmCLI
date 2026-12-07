@@ -88,11 +88,11 @@ public class Exporter : Subsystem<Exporter>
             outputDirectory = TigerInstance.GetSubsystem<ConfigSubsystem>().GetExportSavePath();
 
         var eventArgs = new ExportEventArgs(_scenes, outputDirectory, aggregateOutput);
-        foreach (ExportEventHandler handler in ExportEvent.GetInvocationList())     // CharmCLI: each exporter timed (SivaTimes)
+        foreach (ExportEventHandler handler in ExportEvent.GetInvocationList())     // CharmCLI: each exporter timed (VoxelightTimes)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             handler(eventArgs);
-            if (handler.Target is not null) SivaTimes.Add($"exporter {handler.Target.GetType().Name} (total)", sw);
+            if (handler.Target is not null) VoxelightTimes.Add($"exporter {handler.Target.GetType().Name} (total)", sw);
         }
         Reset();
     }
@@ -205,11 +205,14 @@ public class ExporterScene
         ArrangedStaticMeshInstances.TryAdd(meshHash, InstancesToTransforms(instances));
     }
 
-    public void AddStaticInstancesToMesh(string modelHash, IEnumerable<SStaticMeshInstanceTransform> instances)
+    /// <summary>Adds copies of a static model to the scene.</summary>
+    /// Precondition:  instances are the copies of modelHash from one static map data tag; aoId is that tag's AO identifier (0 = none).
+    /// Postcondition: StaticMeshInstances[modelHash] has one Transform more per copy (with its AO offset when aoId != 0).
+    public void AddStaticInstancesToMesh(string modelHash, IEnumerable<SStaticMeshInstanceTransform> instances, ulong aoId = 0)
     {
         // CharmCLI: thread-safe (maps / data tables are read on several cores; the old ContainsKey-then-TryAdd could drop instances)
         List<Transform> list = StaticMeshInstances.GetOrAdd(modelHash, _ => new());
-        List<Transform> add = InstancesToTransforms(instances);
+        List<Transform> add = InstancesToTransforms(instances, aoId);
         lock (list) list.AddRange(add);
     }
 
@@ -222,14 +225,18 @@ public class ExporterScene
         lock (list) list.AddRange(add);
     }
 
-    private static List<Transform> InstancesToTransforms(IEnumerable<SStaticMeshInstanceTransform> instances)
+    /// <summary>Turns static map copies into Transforms.</summary>
+    /// Precondition:  aoId is the copies' map data tag's AO identifier, or 0.
+    /// Postcondition: one Transform per copy, in order; AOId / AOOffset / AOOne set when aoId != 0.
+    private static List<Transform> InstancesToTransforms(IEnumerable<SStaticMeshInstanceTransform> instances, ulong aoId = 0)
     {
         return instances.Select(t => new Transform
         {
             Position = t.Position,
             Rotation = Vector4.QuaternionToEulerAngles(t.Rotation),
             Quaternion = t.Rotation,
-            Scale = new Vector3(t.Scale.X, t.Scale.X, t.Scale.X)
+            Scale = new Vector3(t.Scale.X, t.Scale.X, t.Scale.X),
+            AOId = aoId, AOOffset = aoId != 0 ? t.AOOffset : 0, AOOne = aoId != 0 && t.AOFlags != 0
         }).ToList();
     }
 

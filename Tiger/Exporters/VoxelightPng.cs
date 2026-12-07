@@ -1,12 +1,12 @@
-// CharmCLI (S.I.V.A.): a fast PNG writer for 8-bit BGRA / RGBA textures.
+// CharmCLI (Voxelight): a fast PNG writer for 8-bit BGRA / RGBA textures.
 // Windows' WIC PNG encoder (Charm's way) spends most of a texture's save time compressing. This writer gives the SAME PIXELS (8-bit RGBA,
 // sRGB chunk like WIC_FLAGS.FORCE_SRGB) with one fixed row filter (Paeth) and the fastest zlib level: files are a bit bigger, much quicker.
-// Used by the -siva CLI only (-png wic = Charm's WIC encoder). Formats it does not handle return false and go through WIC as before.
+// Used by the -voxelight CLI only (-png wic = Charm's WIC encoder). Formats it does not handle return false and go through WIC as before.
 using System.IO.Compression;
 
 namespace Tiger.Exporters;
 
-public static class SivaPng
+public static class VoxelightPng
 {
     static readonly uint[] _crc = MakeCrc();
 

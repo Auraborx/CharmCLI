@@ -446,6 +446,7 @@ public class InventoryItem : Tag<S8080799D>
                 traits.Add(DestinyTraitID.item_ship);
                 break;
             case "sparrow":
+            case "vehicle":   // Voxelight: D1 (Rise of Iron) names its sparrows "Vehicle" (102 items)
                 traits.Add(DestinyTraitID.item_vehicle);
                 break;
             case "emblem":

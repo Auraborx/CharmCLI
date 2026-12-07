@@ -1,4 +1,4 @@
-// CharmCLI (S.I.V.A.): a small binary FBX 7.4 writer in plain C# - thread-safe, so models can be written on all CPU cores.
+// CharmCLI (Voxelight): a small binary FBX 7.4 writer in plain C# - thread-safe, so models can be written on all CPU cores.
 // It writes the same content as FbxExporter.AddPart does through the Autodesk FBX SDK (which is not thread-safe):
 // control points, triangles, uv0, normals, tangents, vertex colours, vertex AO, extra data layers, one Phong material per part,
 // smoothing element, axis settings (Y up). Entities with a skeleton or dye slots still go through the FBX SDK (FbxExporter).
@@ -10,7 +10,7 @@ using Tiger.Schema.Entity;
 
 namespace Tiger.Exporters;
 
-public static class SivaFbxWriter
+public static class VoxelightFbxWriter
 {
     // ---------------------------------------------------------------- node tree ---------------------------------------------------------------------
     sealed class Node
@@ -150,11 +150,11 @@ public static class SivaFbxWriter
         var ts = hdr.Add("CreationTimeStamp");
         ts.Add("Version", 1000); ts.Add("Year", now.Year); ts.Add("Month", now.Month); ts.Add("Day", now.Day);
         ts.Add("Hour", now.Hour); ts.Add("Minute", now.Minute); ts.Add("Second", now.Second); ts.Add("Millisecond", now.Millisecond);
-        hdr.Add("Creator", "CharmCLI (S.I.V.A.) FBX writer");
+        hdr.Add("Creator", "CharmCLI (Voxelight) FBX writer");
         top.Add(hdr);
         top.Add(new Node("FileId", Guid.NewGuid().ToByteArray()));
         top.Add(new Node("CreationTime", now.ToString("yyyy-MM-dd HH:mm:ss:fff")));
-        top.Add(new Node("Creator", "CharmCLI (S.I.V.A.) FBX writer"));
+        top.Add(new Node("Creator", "CharmCLI (Voxelight) FBX writer"));
 
         var gs = new Node("GlobalSettings");
         gs.Add("Version", 1000);

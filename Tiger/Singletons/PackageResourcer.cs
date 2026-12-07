@@ -358,7 +358,7 @@ public class PackageResourcer : Strategy.StrategistSingleton<PackageResourcer>
     }
 
     // CharmCLI cli13: synchronous. It was 'async void', so it returned before the D1 named tags were read; Charm's window opens its activity
-    // list much later and never noticed, but CharmCLI's -siva list ran straight away and got an empty table (no D1 maps).
+    // list much later and never noticed, but CharmCLI's -voxelight list ran straight away and got an empty table (no D1 maps).
     private void CacheAllD1NamedTags()
     {
         ConcurrentHashSet<PackageActivityEntry> activityEntries = new();

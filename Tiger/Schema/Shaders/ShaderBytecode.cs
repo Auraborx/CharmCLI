@@ -90,7 +90,7 @@ public class ShaderBytecode : TigerReferenceFile<SShaderBytecode>
         return reader.ReadBytes((int)_tag.BytecodeSize);
     }
 
-    // CharmCLI (S.I.V.A., -d1shaders): write the shader's reference file exactly as stored (on D1 a PS4 shader, not DXBC) plus its header,
+    // CharmCLI (Voxelight, -d1shaders): write the shader's reference file exactly as stored (on D1 a PS4 shader, not DXBC) plus its header,
     // so it can be checked / translated outside Charm. Works on D1 and D2; nothing is decoded here.
     public void DumpRaw(string dir, string prefix)
     {
@@ -136,15 +136,23 @@ public class ShaderBytecode : TigerReferenceFile<SShaderBytecode>
             Directory.CreateDirectory($"{savePath}/");
         }
 
+        // CharmCLI cli33: the cache is named by the shader's hash only, and the same hash can hold other bytecode in another game version /
+        // package folder (7 of 152,596 D2 shaders did).  A cached .bin that is not this bytecode -> written again and decompiled again.
+        bool stale = false;
         lock (_lock)
         {
             if (!File.Exists(binPath))
             {
                 File.WriteAllBytes(binPath, shaderBytecode);
             }
+            else if (!File.ReadAllBytes(binPath).AsSpan().SequenceEqual(shaderBytecode))
+            {
+                File.WriteAllBytes(binPath, shaderBytecode);
+                stale = true;
+            }
         }
 
-        if (!File.Exists(hlslPath))
+        if (stale || !File.Exists(hlslPath))
         {
             ProcessStartInfo startInfo = new();
             startInfo.CreateNoWindow = false;
@@ -153,7 +161,7 @@ public class ShaderBytecode : TigerReferenceFile<SShaderBytecode>
             startInfo.WindowStyle = ProcessWindowStyle.Hidden;
             startInfo.Arguments = $"-D \"{binPath}\"";
 
-            bool quiet = Tiger.Exporters.SivaParallel.Enabled;   // CharmCLI: decompiler output not mixed into the CLI's PROGRESS / TIME lines
+            bool quiet = Tiger.Exporters.VoxelightParallel.Enabled;   // CharmCLI: decompiler output not mixed into the CLI's PROGRESS / TIME lines
             if (quiet) { startInfo.RedirectStandardOutput = true; startInfo.RedirectStandardError = true; startInfo.CreateNoWindow = true; }
             var swDec = Stopwatch.StartNew();
             using (Process exeProcess = Process.Start(startInfo))
@@ -166,7 +174,7 @@ public class ShaderBytecode : TigerReferenceFile<SShaderBytecode>
                 }
                 exeProcess.WaitForExit();
             }
-            Tiger.Exporters.SivaTimes.Add("    shader decompiler runs (3dmigoto, not cached yet)", swDec);
+            Tiger.Exporters.VoxelightTimes.Add("    shader decompiler runs (3dmigoto, not cached yet)", swDec);
 
             if (!File.Exists(hlslPath))
             {

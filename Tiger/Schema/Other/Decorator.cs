@@ -30,9 +30,16 @@ public class Decorator : Tag<SDecorator>
         SpeedtreePlacements.Add(Vector4.Zero);
         SpeedtreePlacements.Add(Vector4.Zero.WithW(1));
 
-        // CharmCLI: the instance ranges run on several cores with -siva (each range reloads its model - 38 s one by one for BrayTech);
+        // CharmCLI cli37 (Voxelight): Shadowkeep decorators' baked AO - the map's AO tag lists this instance buffer by the 64-bit id at 0x8
+        // (Unk08 low, UnkC high) and has one entry per copy, in instance-buffer order (VoxelightStaticAO).
+        ulong aoId = 0;
+        if (Strategy.CurrentStrategy >= TigerStrategy.DESTINY2_SHADOWKEEP_2601 && Strategy.CurrentStrategy < TigerStrategy.DESTINY2_BEYONDLIGHT_3402
+            && _tag.BufferData.TagData.Unk08 is not null && _tag.BufferData.TagData.UnkC is not null)
+            aoId = _tag.BufferData.TagData.Unk08.Hash32 | ((ulong)_tag.BufferData.TagData.UnkC.Hash32 << 32);
+
+        // CharmCLI: the instance ranges run on several cores with -voxelight (each range reloads its model - 38 s one by one for BrayTech);
         // each range gets its own reader. Upstream (Charm window): one by one, as before.
-        SivaParallel.ForEach(Enumerable.Range(0, _tag.InstanceRanges.Count - 1), i =>
+        VoxelightParallel.ForEach(Enumerable.Range(0, _tag.InstanceRanges.Count - 1), i =>
         {
             using TigerReader reader = _tag.BufferData.TagData.InstanceBuffer.GetReferenceReader();
             int start = _tag.InstanceRanges[i].Value;
@@ -45,7 +52,7 @@ public class Decorator : Tag<SDecorator>
 
             var swD = System.Diagnostics.Stopwatch.StartNew();   // CharmCLI timing
             List<DynamicMeshPart> parts = model.TagData.Model.Load(ExportDetailLevel.MostDetailed, null);
-            SivaTimes.Add("      decorator: load model", swD); swD.Restart();
+            VoxelightTimes.Add("      decorator: load model", swD); swD.Restart();
             if (isSpeedTree)
             {
                 parts = parts.Where(x => x.IndexOffset == 0).ToList();
@@ -124,7 +131,11 @@ public class Decorator : Tag<SDecorator>
                 {
                     Position = inst.ToVec3(),
                     Quaternion = q,
-                    Scale = new(inst.W)
+                    Scale = new(inst.W),
+                    AOId = aoId, AOOffset = aoId != 0 ? (uint)(start + j) : 0, AOOne = aoId != 0,  // CharmCLI cli37: its AO entry
+                    // CharmCLI cli38 (Voxelight): the per-copy colour, decoded as the decorator vertex shader does (cb0[6] * v7 + cb0[7]; its .yzw go
+                    // to the pixel shader as TEXCOORD4.xyz) - SpeedTrees use these bytes for their rotation instead
+                    DecoColor = isSpeedTree ? null : new[] { unk.X, unk.Y, unk.Z, unk.W }
                 };
 
                 if (isSpeedTree)
@@ -132,7 +143,7 @@ public class Decorator : Tag<SDecorator>
                 else
                     decorsScene.AddMapModelParts($"{model.Hash}_{dynID}", parts, transform);
             }
-            SivaTimes.Add($"      decorator: materials + {(isSpeedTree ? "speedtree" : "decorator")} instances", swD);
+            VoxelightTimes.Add($"      decorator: materials + {(isSpeedTree ? "speedtree" : "decorator")} instances", swD);
         });
     }
 }

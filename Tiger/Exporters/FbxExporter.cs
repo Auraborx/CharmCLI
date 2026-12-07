@@ -11,9 +11,9 @@ public class FbxExporter : AbstractExporter
     // CharmCLI: one FBX manager per thread (the FBX SDK is not thread-safe within a manager); the Charm window uses only its main thread = upstream behaviour
     private readonly ThreadLocal<FbxManager> _managers = new(() => FbxManager.Create());
     private FbxManager _manager => _managers.Value!;
-    private int _sivaFiles;                                        // CharmCLI timing
-    private int _sivaSinceRecycle;                                 // CharmCLI: files since the FBX manager was last replaced
-    private readonly Stopwatch _sivaFileSw = Stopwatch.StartNew();
+    private int _voxelightFiles;                                        // CharmCLI timing
+    private int _voxelightSinceRecycle;                                 // CharmCLI: files since the FBX manager was last replaced
+    private readonly Stopwatch _voxelightFileSw = Stopwatch.StartNew();
     private ConfigSubsystem _config => ConfigSubsystem.Get();
 
     /// <summary>
@@ -21,10 +21,10 @@ public class FbxExporter : AbstractExporter
     /// </summary>
     public override void Export(Exporter.ExportEventArgs args)
     {
-        // CharmCLI: with -siva, models that CharmCLI's own FBX writer can write (SivaFbxWriter: no skeleton, no dye slots) are written on all
+        // CharmCLI: with -voxelight, models that CharmCLI's own FBX writer can write (VoxelightFbxWriter: no skeleton, no dye slots) are written on all
         // cores after the loop; the rest go through the FBX SDK one by one as before. One job per output file; the last one wins, like the overwrite before.
-        bool own = SivaParallel.Enabled && SivaParallel.OwnFbxWriter && !_config.GetSBoxExportEnabled();
-        _sivaFiles = 0; _sivaFileSw.Restart();   // CharmCLI timing: blocks of files count from here
+        bool own = VoxelightParallel.Enabled && VoxelightParallel.OwnFbxWriter && !_config.GetSBoxExportEnabled();
+        _voxelightFiles = 0; _voxelightFileSw.Restart();   // CharmCLI timing: blocks of files count from here
         var jobs = new Dictionary<string, Action>(StringComparer.OrdinalIgnoreCase);
         int sdkFiles = 0;
         void Run(string path, Action sdkJob, Action? ownJob)
@@ -34,7 +34,7 @@ public class FbxExporter : AbstractExporter
             jobs.Remove(key);
             var swSdk = Stopwatch.StartNew();
             sdkJob(); sdkFiles++;
-            SivaTimes.Add("fbx files written by the FBX SDK (one by one)", swSdk);
+            VoxelightTimes.Add("fbx files written by the FBX SDK (one by one)", swSdk);
         }
 
         foreach (ExporterScene scene in args.Scenes)
@@ -93,7 +93,7 @@ public class FbxExporter : AbstractExporter
                     string fbxPath = scene.DataType == DataExportType.Map ? modelSubDirectory : "Models";
                     Source2Handler.SaveStaticVMDL(savePath, fbxPath, mesh);
                 }
-                }, () => SivaFbxWriter.Write(Path.Join(savePath, mesh.Hash), mesh.Parts.Where(p => p.Material != null)));
+                }, () => VoxelightFbxWriter.Write(Path.Join(savePath, mesh.Hash), mesh.Parts.Where(p => p.Material != null)));
             }
 
             foreach (ExporterEntity entity in scene.Entities)
@@ -117,7 +117,7 @@ public class FbxExporter : AbstractExporter
                     string fbxPath = scene.DataType == DataExportType.Map ? modelSubDirectory : "Models";
                     Source2Handler.SaveEntityVMDL(savePath, fbxPath, entity);
                 }
-                }, SivaFbxWriter.CanWriteEntity(entity) ? () => SivaFbxWriter.Write(Path.Join(savePath, entity.Mesh.Hash), entity.Mesh.Parts) : null);
+                }, VoxelightFbxWriter.CanWriteEntity(entity) ? () => VoxelightFbxWriter.Write(Path.Join(savePath, entity.Mesh.Hash), entity.Mesh.Parts) : null);
             }
 
             foreach (ExporterMesh mesh in scene.TerrainMeshes)
@@ -134,7 +134,7 @@ public class FbxExporter : AbstractExporter
                 {
                 if (mesh.ID != null)
                     AddVertexAO(mesh, (ulong)mesh.ID);
-                SivaFbxWriter.Write(Path.Join(outputDirectory, $"{mesh.Hash}_{mesh.Index}"), mesh.Parts.Where(p => p.Material != null));
+                VoxelightFbxWriter.Write(Path.Join(outputDirectory, $"{mesh.Hash}_{mesh.Index}"), mesh.Parts.Where(p => p.Material != null));
                 });
             }
 
@@ -149,19 +149,23 @@ public class FbxExporter : AbstractExporter
         if (jobs.Count > 0)   // CharmCLI: own FBX writer, all cores
         {
             var sw = Stopwatch.StartNew();
-            Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = SivaParallel.Threads }, job =>
+            Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = VoxelightParallel.Threads }, job =>
             {
                 var swJob = Stopwatch.StartNew();
                 try { job.Value(); }
                 catch (Exception e) { Arithmic.Log.Error($"[CharmCLI] fbx {Path.GetFileName(job.Key)}: {e}"); }
-                SivaTimes.Add("  own fbx writer: file (each; summed over all cores)", swJob);
+                VoxelightTimes.Add("  own fbx writer: file (each; summed over all cores)", swJob);
             });
-            SivaTimes.Add($"fbx files written by CharmCLI's own writer ({jobs.Count} files, {SivaParallel.Threads} cores)", sw);
+            VoxelightTimes.Add($"fbx files written by CharmCLI's own writer ({jobs.Count} files, {VoxelightParallel.Threads} cores)", sw);
         }
     }
 
     public void AddVertexAO(ExporterMesh mesh, ulong identifier)
     {
+        // CharmCLI cli36: Shadowkeep's AO resource can now be read (statics go through VoxelightStaticAO instead); terrain AO on Shadowkeep is
+        // left out for now so terrain exports stay as they were (its identifiers are not checked yet; First() would throw on a miss).
+        if (Strategy.CurrentStrategy < TigerStrategy.DESTINY2_BEYONDLIGHT_3402)
+            return;
         if (!Exporter.Get().GetOrCreateGlobalScene().TryGetItem<SStaticAOResource>(out SStaticAOResource mapAOHash))
             return;
 
@@ -207,26 +211,26 @@ public class FbxExporter : AbstractExporter
         if (fbxScene.GetRootNode().GetChildCount() > 0) // Only export if theres actually something to export
             exporter.Export(fbxScene);
         exporter.Destroy();
-        SivaTimes.Add("  fbx: write the file", t); t.Restart();
-        if (SivaParallel.Enabled && SivaParallel.FbxRecycle > 0)   // CharmCLI: free the scenes in bulk (the manager also stops growing)
+        VoxelightTimes.Add("  fbx: write the file", t); t.Restart();
+        if (VoxelightParallel.Enabled && VoxelightParallel.FbxRecycle > 0)   // CharmCLI: free the scenes in bulk (the manager also stops growing)
         {
-            if (++_sivaSinceRecycle >= SivaParallel.FbxRecycle)
+            if (++_voxelightSinceRecycle >= VoxelightParallel.FbxRecycle)
             {
                 _manager.Destroy();
                 _managers.Value = FbxManager.Create();
-                _sivaSinceRecycle = 0;
-                SivaTimes.Add("  fbx: free the scenes (new FBX manager)", t);
+                _voxelightSinceRecycle = 0;
+                VoxelightTimes.Add("  fbx: free the scenes (new FBX manager)", t);
             }
         }
         else
         {
             fbxScene.Clear();
-            SivaTimes.Add("  fbx: clear the scene", t);
+            VoxelightTimes.Add("  fbx: clear the scene", t);
         }
         // does the FBX manager slow down as it fills up? time per block of 250 files
-        int n = Interlocked.Increment(ref _sivaFiles) - 1;
-        SivaTimes.Add($"  fbx: files {n / 250 * 250 + 1}-{n / 250 * 250 + 250} (whole file, by order)", _sivaFileSw.Elapsed.TotalSeconds);
-        _sivaFileSw.Restart();
+        int n = Interlocked.Increment(ref _voxelightFiles) - 1;
+        VoxelightTimes.Add($"  fbx: files {n / 250 * 250 + 1}-{n / 250 * 250 + 250} (whole file, by order)", _voxelightFileSw.Elapsed.TotalSeconds);
+        _voxelightFileSw.Restart();
     }
 
     private void AddMesh(FbxScene fbxScene, ExporterMesh mesh)
@@ -372,27 +376,27 @@ public class FbxExporter : AbstractExporter
 
     private FbxMesh AddPart(FbxScene fbxScene, ExporterPart part, bool isEntity = false)
     {
-        var t = Stopwatch.StartNew();   // CharmCLI: time each step (SivaTimes)
+        var t = Stopwatch.StartNew();   // CharmCLI: time each step (VoxelightTimes)
         FbxMesh fbxMesh = AddVerticesAndIndices(part);
         FbxNode node = FbxNode.Create(_manager, fbxMesh.GetName());
         node.SetNodeAttribute(fbxMesh);
         fbxScene.GetRootNode().AddChild(node);
-        SivaTimes.Add("  fbx: vertices + triangles", t); t.Restart();
+        VoxelightTimes.Add("  fbx: vertices + triangles", t); t.Restart();
 
-        fbxMesh.AddTexcoords0(part); SivaTimes.Add("  fbx: uv0", t); t.Restart();
-        fbxMesh.AddNormals(part, isEntity); SivaTimes.Add("  fbx: normals", t); t.Restart();
-        fbxMesh.AddTangents(part); SivaTimes.Add("  fbx: tangents", t); t.Restart();
-        fbxMesh.AddColours(part); SivaTimes.Add("  fbx: vertex colours", t); t.Restart();
-        fbxMesh.AddVertexAO(part); SivaTimes.Add("  fbx: vertex AO", t); t.Restart();
-        fbxMesh.AddExtraData(part); SivaTimes.Add("  fbx: extra data layers", t); t.Restart();
+        fbxMesh.AddTexcoords0(part); VoxelightTimes.Add("  fbx: uv0", t); t.Restart();
+        fbxMesh.AddNormals(part, isEntity); VoxelightTimes.Add("  fbx: normals", t); t.Restart();
+        fbxMesh.AddTangents(part); VoxelightTimes.Add("  fbx: tangents", t); t.Restart();
+        fbxMesh.AddColours(part); VoxelightTimes.Add("  fbx: vertex colours", t); t.Restart();
+        fbxMesh.AddVertexAO(part); VoxelightTimes.Add("  fbx: vertex AO", t); t.Restart();
+        fbxMesh.AddExtraData(part); VoxelightTimes.Add("  fbx: extra data layers", t); t.Restart();
 
         if (part.Material != null)
         {
             fbxMesh.AddMaterial(fbxScene, part.Material.Hash, node, part.Index);
         }
-        SivaTimes.Add("  fbx: material", t); t.Restart();
+        VoxelightTimes.Add("  fbx: material", t); t.Restart();
 
-        fbxMesh.AddSmoothing(); SivaTimes.Add("  fbx: smoothing", t);
+        fbxMesh.AddSmoothing(); VoxelightTimes.Add("  fbx: smoothing", t);
 
         return fbxMesh;
     }

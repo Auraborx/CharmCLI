@@ -182,7 +182,9 @@ public partial class MapView : UserControl
                         break;
 
                     case SStaticAOResource AO:
-                        Exporter.Get().GetOrCreateGlobalScene().AddToGlobalScene(AO, true);
+                        // CharmCLI cli36: not 'unique' - with the Shadowkeep schema a bubble can bring more than one (each lists its own map data
+                        // tags); a second one threw and stopped the map. VoxelightStaticAO looks a copy's identifier up in all of them.
+                        Exporter.Get().GetOrCreateGlobalScene().AddToGlobalScene(AO);
                         break;
 
                     case SMapTerrainResource terrain:
