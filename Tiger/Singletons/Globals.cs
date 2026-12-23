@@ -131,7 +131,7 @@ public class Globals : Strategy.StrategistSingleton<Globals>
                         SemanticName = semantic,
                         SemanticIndex = e.SemanticIndex,
                         BufferIndex = (uint)bufferIndex,
-                        IsInstanceData = isInstanceData          // cli71 fix: was hardcoded false, dropping the per-buffer instance flag -> decorators drew as exploded geometry
+                        IsInstanceData = false          // cli73: back to Charm's own value. cli71 used layout.BufferNInstanced, which reads as true for EVERY buffer (4-byte bool vs the 1-byte flags in the 0x1C struct): ReadVertexDataFromLayout then skips the vertex data. Only buffer 1 of layouts 15 / 19 / 20 / 26 is instanced (alkahest); the viewer knows that itself
                     });
                 }
             }
