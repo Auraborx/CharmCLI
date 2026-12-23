@@ -343,6 +343,7 @@ public static partial class VoxelightCli
             var lightRecords = new ConcurrentBag<JObject>();
             var skyObjects = new ConcurrentBag<(EntityModel Model, Transform T)>();          // cli65
             var terrains = new ConcurrentBag<SMapTerrainResource>();          // cli67
+            var mapAOs = new ConcurrentBag<FileHash>();          // cli74: the map's baked AO tags
             var decorators = new ConcurrentBag<Decorator>();          // cli70: collected and sent as RAW instanced data (not baked copies), as alkahest decorators.rs draws them
             var mapEntities = new ConcurrentBag<SMapDataEntry>();          // cli66: entries whose entity has geometry (as the export's ExtractDataTables)
             var tables = new List<SMapDataTableEntry>();
@@ -385,6 +386,10 @@ public static partial class VoxelightCli
                         case SMapWaterDecal waterDecal:
                             if (waterDecal.Model is not null) { WaterDecals water = new(waterDecal) { Transform = entry.Transfrom }; lock (scene) water.LoadIntoExporter(scene); }
                             records.AddOrUpdate(nameof(SMapWaterDecal), 1, (_, n) => n + 1);
+                            break;
+                        case SStaticAOResource aoResource:          // cli74: baked AO of the statics + terrain (alkahest MapStaticAO)
+                            if (aoResource.MapAO is not null && aoResource.MapAO.IsValid()) mapAOs.Add(aoResource.MapAO);
+                            records.AddOrUpdate(nameof(SStaticAOResource), 1, (_, n) => n + 1);
                             break;
                         case SMapRoadDecalsResource roadDecals:
                             roadDecals.RoadDecals?.Load();
@@ -515,7 +520,7 @@ public static partial class VoxelightCli
                             });
                             nMapCopies++;
                         }
-                models[key] = new JObject { ["Parts"] = JArray.FromObject(parts), ["Instances"] = inst };
+                models[key] = new JObject { ["Parts"] = JArray.FromObject(parts), ["Instances"] = inst, ["MapRigid"] = true };          // cli74: an EntityModel (cb1 = the rigid model), not a static
                 nMapParts += parts.Count;
             }
 
@@ -538,7 +543,10 @@ public static partial class VoxelightCli
                         List<object> parts = VoxelightRawExporter.Parts(mesh, (h, ext, data) => { _liveBuffers[h + "." + ext] = data; return h; });
                         var stcb = new JArray();
                         try { m.SpeedTreeData?.Load(); if (m.SpeedTreeData is not null && m.SpeedTreeData.TagData.Unk08.Count > 0) { var r = m.SpeedTreeData.TagData.Unk08[0]; foreach (var v in new[] { r.Unk00, r.Unk10, r.Unk20, r.Unk30, r.Unk40 }) stcb.Add(new JArray(v.X, v.Y, v.Z, v.W)); } } catch (Exception) { }
-                        modelsArr.Add(new JObject { ["Hash"] = m.Model.Hash.ToString(), ["Parts"] = JArray.FromObject(parts), ["SpeedtreeCB"] = stcb });
+                        // cli74: every mesh of a tree has its own rows (Charm Decorator.LoadIntoExporter: SpeedTreeData.Unk08[part.MeshIndex]) - trunk, leaves, billboard
+                        var stAll = new JArray();
+                        try { if (m.SpeedTreeData is not null) foreach (var r in m.SpeedTreeData.TagData.Unk08) { var rows = new JArray(); foreach (var v in new[] { r.Unk00, r.Unk10, r.Unk20, r.Unk30, r.Unk40 }) rows.Add(new JArray(v.X, v.Y, v.Z, v.W)); stAll.Add(rows); } } catch (Exception) { }
+                        modelsArr.Add(new JObject { ["Hash"] = m.Model.Hash.ToString(), ["Parts"] = JArray.FromObject(parts), ["SpeedtreeCB"] = stcb, ["SpeedtreeMeshes"] = stAll, ["Unk30"] = m.Unk30?.Hash.ToString() });
                         nDecModels++;
                     }
                     var ranges = new JArray();
@@ -594,6 +602,24 @@ public static partial class VoxelightCli
                 nTerrainParts += parts.Count;
             }
 
+            // cli74: the baked AO buffer (sent as a vertex buffer) and where each static map data tag's / terrain's segment starts, in entries - as
+            // alkahest MapStaticAO::from_tag reads SStaticAmbientOcclusion.ao0
+            var mapAO = new JArray();
+            foreach (FileHash h in mapAOs)
+            {
+                try
+                {
+                    var ao = FileResourcer.Get().GetSchemaTag<SStaticAmbientOcclusion>(h).TagData.AO_1;
+                    if (ao is null || ao.Value.Buffer is null) continue;
+                    VertexBuffer aoBuf = ao.Value.Buffer; string aoHash = aoBuf.Hash.ToString();
+                    _liveBuffers[aoHash + ".vb"] = () => aoBuf.GetReferenceData();
+                    var starts = new JObject();
+                    foreach (SStaticAmbientOcclusionMappings mp in ao.Value.Mappings) starts[mp.Identifier.ToString("X16")] = mp.Offset;
+                    mapAO.Add(new JObject { ["Buffer"] = aoHash, ["Stride"] = (int)aoBuf.TagData.Stride, ["Type"] = (int)aoBuf.TagData.Type, ["Starts"] = starts });
+                }
+                catch (Exception e) { records.AddOrUpdate("(map AO error) " + e.Message, 1, (_, n) => n + 1); }
+            }
+
             JToken channels;
             try { channels = JToken.Parse(JsonConvert.SerializeObject(GlobalExporter.BuildGlobalChannels(components, null))); }
             catch (Exception e) { channels = new JObject { ["_error"] = e.Message }; }
@@ -607,7 +633,7 @@ public static partial class VoxelightCli
             Out($"TIME {sw.Elapsed.TotalSeconds:F1} live map {bub}: {models.Count} models, {nParts} parts, {nCopies} copies, {sky.Count} sky objects ({nSkyParts} parts, {nSkyCopies} copies), {ents.Count} entities ({nEntParts} parts, {nEntCopies} copies), {terrainOut.Count} terrain ({nTerrainParts} parts), {nMapParts} water/road parts ({nMapCopies} copies), {decoratorsOut.Count} decorators ({nDecModels} models, {nDecInst} instances) ({tRead:F1} s reading)");
             return new JObject
             {
-                ["Game"] = Strategy.CurrentStrategy.ToString(), ["Bubble"] = bub, ["Models"] = models, ["SkyObjects"] = sky, ["Entities"] = ents, ["Terrain"] = terrainOut, ["Decorators"] = decoratorsOut, ["GlobalChannels"] = channels, ["Rendering"] = rendering,
+                ["Game"] = Strategy.CurrentStrategy.ToString(), ["Bubble"] = bub, ["Models"] = models, ["SkyObjects"] = sky, ["Entities"] = ents, ["Terrain"] = terrainOut, ["Decorators"] = decoratorsOut, ["MapAO"] = mapAO, ["GlobalChannels"] = channels, ["Rendering"] = rendering,
                 ["LightRecords"] = new JArray(lightRecords.OrderBy(l => (string?)l["Tag"]).ThenBy(l => (int?)l["Index"] ?? 0)),
                 ["Records"] = JObject.FromObject(records.OrderBy(kv => kv.Key).ToDictionary(kv => kv.Key, kv => kv.Value))
             };

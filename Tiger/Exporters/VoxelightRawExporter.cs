@@ -55,7 +55,7 @@ public class VoxelightRawExporter : AbstractExporter
             parts.Add(new
             {
                 Name = ep.Name,
-                Index = p.Index, Group = p.GroupIndex, Lod = p.LodCategory.ToString(),
+                Index = p.Index, Mesh = (p as Tiger.Schema.Entity.DynamicMeshPart)?.MeshIndex ?? 0, Group = p.GroupIndex, Lod = p.LodCategory.ToString(),
                 IB = buf(p.IndexBuffer.Hash.ToString(), "ib", () => p.IndexBuffer.GetReferenceData()),
                 IB32 = p.IndexBuffer.TagData.Is32Bit,
                 VB0 = buf(p.VertexBuffer0.Hash.ToString(), "vb", () => p.VertexBuffer0.GetReferenceData()),
