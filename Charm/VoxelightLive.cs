@@ -470,6 +470,34 @@ public static partial class VoxelightCli
                 }
             }
 
+            // cli68: decorators + water + road decals. Their Charm loaders (LoadIntoExporter into scene) bake instances into scene.Entities via
+            // AddMapModelParts(DynamicMeshPart) + scene.EntityInstances. Serialize them into Models (the viewer draws them as statics - their own
+            // materials carry the render stage, so water / foliage land in the right pass), as the sky-objects block does.
+            int nMapParts = 0, nMapCopies = 0;
+            foreach (ExporterEntity ee in scene.Entities)
+            {
+                ExporterMesh mesh = ee.Mesh;
+                string key = mesh.Hash;
+                if (mesh.Parts.Count == 0 || models.ContainsKey(key)) continue;
+                List<object> parts = VoxelightRawExporter.Parts(mesh, (h, ext, data) => { _liveBuffers[h + "." + ext] = data; return h; });
+                if (parts.Count == 0) continue;
+                var inst = new JArray();
+                if (scene.EntityInstances.TryGetValue(key, out List<Transform>? list))
+                    lock (list)
+                        foreach (Transform t in list)
+                        {
+                            inst.Add(new JObject
+                            {
+                                ["Translation"] = new JArray(t.Position.X, t.Position.Y, t.Position.Z),
+                                ["Rotation"] = new JArray(t.Quaternion.X, t.Quaternion.Y, t.Quaternion.Z, t.Quaternion.W),
+                                ["Scale"] = new JArray(t.Scale.X, t.Scale.Y, t.Scale.Z)
+                            });
+                            nMapCopies++;
+                        }
+                models[key] = new JObject { ["Parts"] = JArray.FromObject(parts), ["Instances"] = inst };
+                nMapParts += parts.Count;
+            }
+
             // cli67: terrain as alkahest's TerrainPatches reads STerrain: vertex0 / vertex1 / index = Vertices1 / Vertices2 / Indices1, the offset unk30,
             // each mesh group's texcoord transform (unk20) and dyemap, the parts of detail level 0 (technique, index start / count, group)
             var terrainOut = new JObject();
@@ -514,7 +542,7 @@ public static partial class VoxelightCli
                 try { rendering[name] = JToken.Parse(kv.Value); } catch (Exception) { rendering[name] = kv.Value; }
             }
             Exporter.Get().Reset();
-            Out($"TIME {sw.Elapsed.TotalSeconds:F1} live map {bub}: {models.Count} models, {nParts} parts, {nCopies} copies, {sky.Count} sky objects ({nSkyParts} parts, {nSkyCopies} copies), {ents.Count} entities ({nEntParts} parts, {nEntCopies} copies), {terrainOut.Count} terrain ({nTerrainParts} parts) ({tRead:F1} s reading)");
+            Out($"TIME {sw.Elapsed.TotalSeconds:F1} live map {bub}: {models.Count} models, {nParts} parts, {nCopies} copies, {sky.Count} sky objects ({nSkyParts} parts, {nSkyCopies} copies), {ents.Count} entities ({nEntParts} parts, {nEntCopies} copies), {terrainOut.Count} terrain ({nTerrainParts} parts), {nMapParts} decorator/water/road parts ({nMapCopies} copies) ({tRead:F1} s reading)");
             return new JObject
             {
                 ["Game"] = Strategy.CurrentStrategy.ToString(), ["Bubble"] = bub, ["Models"] = models, ["SkyObjects"] = sky, ["Entities"] = ents, ["Terrain"] = terrainOut, ["GlobalChannels"] = channels, ["Rendering"] = rendering,
