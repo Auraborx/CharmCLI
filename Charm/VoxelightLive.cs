@@ -167,6 +167,26 @@ public static partial class VoxelightCli
                 }
                 int states = 0; try { states = m.RenderStates.Raw(); } catch (Exception) { }
                 JObject reply = new JObject { ["Material"] = JToken.FromObject(json, _liveEnums), ["RenderStatesRaw"] = states };
+                // cli72 diag (R261): the real cb0 size for the vertex stage - is the material's Vector4Container the full 48 rows the decorator
+                // VS declares (CB0[48]), or is CharmCLI only sending the 8-row inline fallback? (decorator collapse root-cause check)
+                try
+                {
+                    var vs = m.Vertex;
+                    JObject dg = new JObject
+                    {
+                        ["V4CValid"] = vs.Vector4Container.IsValid(),
+                        ["V4CHash"] = vs.Vector4Container.IsValid() ? vs.Vector4Container.ToString() : null,
+                        ["InlineCBuffersCount"] = vs.CBuffers.Count,
+                        ["GetCBuffer0Count"] = vs.GetCBuffer0().Count,
+                        ["BufferSlot"] = vs.BufferSlot
+                    };
+                    if (vs.Vector4Container.IsValid())
+                    {
+                        try { dg["V4CRowCount"] = vs.GetVec4Container().Count; } catch (Exception e2) { dg["V4CErr"] = e2.Message; }
+                    }
+                    reply["_VertexCB0Diag"] = dg;
+                }
+                catch (Exception e) { reply["_VertexCB0Diag"] = new JObject { ["err"] = e.Message }; }
                 // cli61: the compute stage too (BuildJson writes vertex + pixel only) - Charm.Renderer MaterialData binds it for compute pipelines
                 // (uber_depth_default ...): its shader hash, cbuffer 0, TFX program + constants, samplers and textures, as the pixel stage's json
                 try
