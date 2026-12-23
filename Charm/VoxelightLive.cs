@@ -323,6 +323,7 @@ public static partial class VoxelightCli
             var lightRecords = new ConcurrentBag<JObject>();
             var skyObjects = new ConcurrentBag<(EntityModel Model, Transform T)>();          // cli65
             var terrains = new ConcurrentBag<SMapTerrainResource>();          // cli67
+            var decorators = new ConcurrentBag<Decorator>();          // cli70: collected and sent as RAW instanced data (not baked copies), as alkahest decorators.rs draws them
             var mapEntities = new ConcurrentBag<SMapDataEntry>();          // cli66: entries whose entity has geometry (as the export's ExtractDataTables)
             var tables = new List<SMapDataTableEntry>();
             foreach (var m in def.TagData.MapResources)
@@ -356,9 +357,9 @@ public static partial class VoxelightCli
                             LiveSkyObjects(skyResource, skyObjects);
                             records.AddOrUpdate(nameof(SMapSkyObjectsResource), 1, (_, n) => n + 1);
                             break;
-                        case SDecoratorMapResource decorator:          // cli68: decorators + water + road decals, as the export (ActivityMapEntityView) -
-                            decorator.Decorator?.Load();               // each loader bakes instances into map model parts (AddMapModelParts) -> the same StaticMeshes path
-                            if (decorator.Decorator is not null) { lock (scene) decorator.Decorator.LoadIntoExporter(scene, scene, ""); }
+                        case SDecoratorMapResource decorator:          // cli70: decorators are INSTANCED - collect them and send the raw instance buffer + base models + speedtree constants (viewer draws instanced, as alkahest). Baking copies (cli68/69) drew nothing: the instanced shader needs the per-instance stream.
+                            decorator.Decorator?.Load();
+                            if (decorator.Decorator is not null) decorators.Add(decorator.Decorator);
                             records.AddOrUpdate(nameof(SDecoratorMapResource), 1, (_, n) => n + 1);
                             break;
                         case SMapWaterDecal waterDecal:
@@ -498,6 +499,47 @@ public static partial class VoxelightCli
                 nMapParts += parts.Count;
             }
 
+            // cli70: decorators as raw instanced data (alkahest decorators.rs): per decorator, its base models (parts + speedtree cbuffer rows), the raw
+            // instance buffer + stride, the instance ranges (one model per range, LOD), and the placement constants (S80806C9F -> speedtree_placements extern).
+            var decoratorsOut = new JArray();
+            int nDecModels = 0, nDecInst = 0;
+            foreach (Decorator d in decorators)
+            {
+                try
+                {
+                    var modelsArr = new JArray();
+                    foreach (S80806CB1 cb1 in d.TagData.DecoratorModels)
+                    {
+                        var mt = cb1.DecoratorModel; mt?.Load(); S80806CB2 m = mt.TagData;
+                        if (m.Model is null) { modelsArr.Add(new JObject { ["Parts"] = new JArray() }); continue; }
+                        var mesh = new ExporterMesh(m.Model.Hash);
+                        List<DynamicMeshPart> dparts = m.Model.Load(ExportDetailLevel.MostDetailed, null);
+                        for (int i = 0; i < dparts.Count; i++) mesh.AddPart(m.Model.Hash, dparts[i], i);
+                        List<object> parts = VoxelightRawExporter.Parts(mesh, (h, ext, data) => { _liveBuffers[h + "." + ext] = data; return h; });
+                        var stcb = new JArray();
+                        try { m.SpeedTreeData?.Load(); if (m.SpeedTreeData is not null && m.SpeedTreeData.TagData.Unk08.Count > 0) { var r = m.SpeedTreeData.TagData.Unk08[0]; foreach (var v in new[] { r.Unk00, r.Unk10, r.Unk20, r.Unk30, r.Unk40 }) stcb.Add(new JArray(v.X, v.Y, v.Z, v.W)); } } catch (Exception) { }
+                        modelsArr.Add(new JObject { ["Hash"] = m.Model.Hash.ToString(), ["Parts"] = JArray.FromObject(parts), ["SpeedtreeCB"] = stcb });
+                        nDecModels++;
+                    }
+                    var ranges = new JArray();
+                    foreach (SInt32 r in d.TagData.InstanceRanges) ranges.Add(r.Value);
+                    d.TagData.BufferData?.Load();
+                    var bd = d.TagData.BufferData.TagData;
+                    var ib = bd.InstanceBuffer;
+                    var placements = new JArray();
+                    try { bd.Unk14?.Load(); var pc = bd.Unk14.TagData; foreach (var v in new[] { pc.Unk00, pc.Unk10, pc.Unk20, pc.Unk30, pc.Unk40, pc.Unk50 }) placements.Add(new JArray(v.X, v.Y, v.Z, v.W)); } catch (Exception) { }
+                    int stride = (int)ib.TagData.Stride; byte[] instBytes = ib.GetReferenceData();
+                    _liveBuffers[ib.Hash + ".vb"] = () => instBytes;
+                    decoratorsOut.Add(new JObject
+                    {
+                        ["Models"] = modelsArr, ["Ranges"] = ranges, ["Placements"] = placements,
+                        ["InstanceBuffer"] = ib.Hash.ToString(), ["InstanceStride"] = stride, ["InstanceCount"] = stride > 0 ? instBytes.Length / stride : 0
+                    });
+                    nDecInst += stride > 0 ? instBytes.Length / stride : 0;
+                }
+                catch (Exception e) { records.AddOrUpdate("(decorator error) " + e.Message, 1, (_, n) => n + 1); }
+            }
+
             // cli67: terrain as alkahest's TerrainPatches reads STerrain: vertex0 / vertex1 / index = Vertices1 / Vertices2 / Indices1, the offset unk30,
             // each mesh group's texcoord transform (unk20) and dyemap, the parts of detail level 0 (technique, index start / count, group)
             var terrainOut = new JObject();
@@ -542,10 +584,10 @@ public static partial class VoxelightCli
                 try { rendering[name] = JToken.Parse(kv.Value); } catch (Exception) { rendering[name] = kv.Value; }
             }
             Exporter.Get().Reset();
-            Out($"TIME {sw.Elapsed.TotalSeconds:F1} live map {bub}: {models.Count} models, {nParts} parts, {nCopies} copies, {sky.Count} sky objects ({nSkyParts} parts, {nSkyCopies} copies), {ents.Count} entities ({nEntParts} parts, {nEntCopies} copies), {terrainOut.Count} terrain ({nTerrainParts} parts), {nMapParts} decorator/water/road parts ({nMapCopies} copies) ({tRead:F1} s reading)");
+            Out($"TIME {sw.Elapsed.TotalSeconds:F1} live map {bub}: {models.Count} models, {nParts} parts, {nCopies} copies, {sky.Count} sky objects ({nSkyParts} parts, {nSkyCopies} copies), {ents.Count} entities ({nEntParts} parts, {nEntCopies} copies), {terrainOut.Count} terrain ({nTerrainParts} parts), {nMapParts} water/road parts ({nMapCopies} copies), {decoratorsOut.Count} decorators ({nDecModels} models, {nDecInst} instances) ({tRead:F1} s reading)");
             return new JObject
             {
-                ["Game"] = Strategy.CurrentStrategy.ToString(), ["Bubble"] = bub, ["Models"] = models, ["SkyObjects"] = sky, ["Entities"] = ents, ["Terrain"] = terrainOut, ["GlobalChannels"] = channels, ["Rendering"] = rendering,
+                ["Game"] = Strategy.CurrentStrategy.ToString(), ["Bubble"] = bub, ["Models"] = models, ["SkyObjects"] = sky, ["Entities"] = ents, ["Terrain"] = terrainOut, ["Decorators"] = decoratorsOut, ["GlobalChannels"] = channels, ["Rendering"] = rendering,
                 ["LightRecords"] = new JArray(lightRecords.OrderBy(l => (string?)l["Tag"]).ThenBy(l => (int?)l["Index"] ?? 0)),
                 ["Records"] = JObject.FromObject(records.OrderBy(kv => kv.Key).ToDictionary(kv => kv.Key, kv => kv.Value))
             };
