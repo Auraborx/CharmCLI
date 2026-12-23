@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -473,6 +473,7 @@ public partial class ActivityMapEntityView : UserControl
 
                     swE.Restart();
                     object? res = entry.DataResource.GetValue(dataTable.GetReader());
+                    if (res == null && entry.DataResource.ResourceClassHash != TigerHash.InvalidHash32) VoxelightScopes.NoteUnhandled(entry.DataResource.ResourceClassHash, entry.Transfrom, dataTable.GetReader(), entry.DataResource.AbsoluteOffset);   // CharmCLI cli52: map data Charm has no reader for
                     try {
                     switch (res)
                     {
@@ -555,6 +556,7 @@ public partial class ActivityMapEntityView : UserControl
                             break;
 
                         default:
+                            if (res != null) VoxelightScopes.NoteUnhandled(entry.DataResource.ResourceClassHash, entry.Transfrom, dataTable.GetReader(), entry.DataResource.AbsoluteOffset, res.GetType().Name);   // CharmCLI cli52: read but not exported
                             break;
                     }
                     } finally { if (res != null) VoxelightTimes.Add($"    entry: {res.GetType().Name}", swE); }   // CharmCLI timing

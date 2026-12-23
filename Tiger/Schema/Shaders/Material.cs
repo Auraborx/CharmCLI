@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using Arithmic;
 using Newtonsoft.Json;
@@ -170,18 +170,32 @@ namespace Tiger.Schema.Shaders
             Directory.CreateDirectory(texturePath);
             Directory.CreateDirectory(materialPath);
 
+            object material = BuildJson(saveDirectory, fromMaterialViewer);
+            var jsonSettings = new JsonSerializerSettings
+            {
+                Formatting = Formatting.Indented,
+                Converters = new List<JsonConverter> { new StringEnumConverter() }
+            };
+            File.WriteAllText($"{materialPath}/{Hash}.json", JsonConvert.SerializeObject(material, jsonSettings));
+        }
+
+        /// <summary>CharmCLI cli58 (Voxelight R243): the material json as Export writes it (boxed JsonMaterial: serialise it with StringEnumConverter).  saveDirectory null: nothing is written (no shaders,
+        /// no textures) - Voxelight's live mode reads the shaders and textures from the packages itself.</summary>
+        public object BuildJson(string? saveDirectory, bool fromMaterialViewer = false)
+        {
             JsonMaterial material = new()
             {
                 Hash = Hash,
                 Scopes = EnumerateScopes().ToList(),
                 Externs = GetExterns(),
-                RenderStates = RenderStates
+                RenderStates = RenderStates,
+                RenderStage = this.RenderStage.ToString()      // CharmCLI cli53: the render stage its part is drawn in (Volumetrics = fog)
             };
 
             if (Pixel.Shader != null)
             {
                 var swPs = System.Diagnostics.Stopwatch.StartNew();          // CharmCLI: timed (VoxelightTimes)
-                SavePixelShader($"{saveDirectory}", fromMaterialViewer);
+                if (saveDirectory != null) SavePixelShader($"{saveDirectory}", fromMaterialViewer);
                 Tiger.Exporters.VoxelightTimes.Add("  material: pixel shader decompile + save", swPs);
 
                 ShaderDetails psCB = new();
@@ -217,6 +231,7 @@ namespace Tiger.Schema.Shaders
                         Format = texture.Texture.TagData.GetFormat().ToString()
                     });
 
+                    if (saveDirectory == null) continue;      // cli58: live mode, nothing written
                     string savePath = $"{saveDirectory}/Textures/{texture.Texture.Hash}";
                     if (!VoxelightParallel.RewriteTextures && (File.Exists($"{savePath}.{TextureExporter.GetExtension(_config.GetOutputTextureFormat())}") || (VoxelightParallel.RawDds && File.Exists($"{savePath}.dds"))))
                         continue;
@@ -263,7 +278,7 @@ namespace Tiger.Schema.Shaders
 
             if (Vertex.Shader != null)
             {
-                SaveVertexShader($"{saveDirectory}/Shaders/", fromMaterialViewer);
+                if (saveDirectory != null) SaveVertexShader($"{saveDirectory}/Shaders/", fromMaterialViewer);
 
                 ShaderDetails vsCB = new();
                 vsCB.Hash = Vertex.Shader.Hash;
@@ -298,6 +313,7 @@ namespace Tiger.Schema.Shaders
                         Format = texture.Texture.TagData.GetFormat().ToString()
                     });
 
+                    if (saveDirectory == null) continue;      // cli58: live mode, nothing written
                     string savePath = $"{saveDirectory}/Textures/{texture.Texture.Hash}";
                     if (!VoxelightParallel.RewriteTextures && (File.Exists($"{savePath}.{TextureExporter.GetExtension(_config.GetOutputTextureFormat())}") || (VoxelightParallel.RawDds && File.Exists($"{savePath}.dds"))))
                         continue;
@@ -340,12 +356,7 @@ namespace Tiger.Schema.Shaders
                 material.Material.TryAdd(JsonMaterial.ShaderStage.Vertex, vsCB);
             }
 
-            var jsonSettings = new JsonSerializerSettings
-            {
-                Formatting = Formatting.Indented,
-                Converters = new List<JsonConverter> { new StringEnumConverter() }
-            };
-            File.WriteAllText($"{materialPath}/{Hash}.json", JsonConvert.SerializeObject(material, jsonSettings));
+            return material;
         }
 
         public List<TfxExtern> GetExterns()
@@ -371,6 +382,7 @@ namespace Tiger.Schema.Shaders
             public List<TfxScope> Scopes { get; set; } = new();
             public List<TfxExtern> Externs { get; set; } = new();
             public StateSelection RenderStates { get; set; } = new();
+            public string RenderStage { get; set; } = "";
             public Dictionary<ShaderStage, ShaderDetails> Material { get; set; } = new();
             public Dictionary<uint, string> UsedChannelNames { get; set; } = new();
 

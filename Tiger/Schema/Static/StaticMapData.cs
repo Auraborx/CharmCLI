@@ -283,9 +283,13 @@ public class StaticMapData : Tag<SStaticMapData>
             {
                 StaticMesh model = _tag.Statics[c.StaticIndex].Static;
                 // CharmCLI cli36: Shadowkeep copies carry their AO offset; the tag's identifier (0x78) picks its segment of the AO buffer
-                ulong aoId = Strategy.CurrentStrategy >= TigerStrategy.DESTINY2_SHADOWKEEP_2601 && Strategy.CurrentStrategy < TigerStrategy.DESTINY2_BEYONDLIGHT_3402
+                // cli48 (Voxelight R230): Witch Queen and later too - the AO probe of Hydroponics Delta showed the same layout (the copy's 0x28 is its
+                // offset in vertices inside the tag's segment of AO_1, stride 1: consecutive copies differ by the game mesh's vertex count)
+                ulong aoId = Strategy.CurrentStrategy >= TigerStrategy.DESTINY2_SHADOWKEEP_2601 && (Strategy.CurrentStrategy < TigerStrategy.DESTINY2_BEYONDLIGHT_3402 || Strategy.CurrentStrategy >= TigerStrategy.DESTINY2_WITCHQUEEN_6307)
                     && _tag.Unk98 is not null && _tag.Unk98.Hash32 != 0 && _tag.Unk98.Hash32 != TigerHash.InvalidHash32 ? _tag.Unk98.Hash32 : 0;
                 scene.AddStaticInstancesToMesh(model.Hash, _tag.Instances.Skip(c.InstanceOffset).Take(c.InstanceCount).ToList(), aoId);
+                if (Strategy.CurrentStrategy >= TigerStrategy.DESTINY2_WITCHQUEEN_6307 && _tag.Unk98 is not null)      // cli47 (Voxelight R230): the AO probe
+                    VoxelightStaticAO.Note(_tag.Unk98.Hash32, model, _tag.Instances.Skip(c.InstanceOffset).Take(c.InstanceCount));
             }
         }
 
@@ -376,10 +380,26 @@ public struct SStaticMeshInstanceTransform
     // inside its map data tag's segment of the map's AO buffer (SStaticAmbientOcclusion). Found on Shadowkeep exports only.
     [SchemaField(0x28, TigerStrategy.DESTINY2_SHADOWKEEP_2601)]
     [SchemaField(TigerStrategy.DESTINY2_BEYONDLIGHT_3402, Obsolete = true)]
+    [SchemaField(0x28, TigerStrategy.DESTINY2_WITCHQUEEN_6307)]      // cli47 (Voxelight R230): read on Witch Queen and later too - checked by the AO probe
     public uint AOOffset;
     [SchemaField(0x2C, TigerStrategy.DESTINY2_SHADOWKEEP_2601)]
     [SchemaField(TigerStrategy.DESTINY2_BEYONDLIGHT_3402, Obsolete = true)]
+    [SchemaField(0x2C, TigerStrategy.DESTINY2_WITCHQUEEN_6307)]
     public uint AOFlags;   // 1 = one AO value for the whole copy
+    // cli47 (Voxelight R230): the rest of a Witch Queen+ copy (0x40 bytes; Shadowkeep's is 0x30) - the latest static vertex shaders read the
+    // copy's AO from t1[vertex id + (packed word & 0x1FFFFFF) * 4]; which of these words the engine packs is what the AO probe finds out
+    [SchemaField(TigerStrategy.DESTINY2_SHADOWKEEP_2601, Obsolete = true)]
+    [SchemaField(0x30, TigerStrategy.DESTINY2_WITCHQUEEN_6307)]
+    public uint Unk30;
+    [SchemaField(TigerStrategy.DESTINY2_SHADOWKEEP_2601, Obsolete = true)]
+    [SchemaField(0x34, TigerStrategy.DESTINY2_WITCHQUEEN_6307)]
+    public uint Unk34;
+    [SchemaField(TigerStrategy.DESTINY2_SHADOWKEEP_2601, Obsolete = true)]
+    [SchemaField(0x38, TigerStrategy.DESTINY2_WITCHQUEEN_6307)]
+    public uint Unk38;
+    [SchemaField(TigerStrategy.DESTINY2_SHADOWKEEP_2601, Obsolete = true)]
+    [SchemaField(0x3C, TigerStrategy.DESTINY2_WITCHQUEEN_6307)]
+    public uint Unk3C;
 }
 
 [SchemaStruct(TigerStrategy.DESTINY2_SHADOWKEEP_2601, 0x8080967D, 0x4)] //7D968080
@@ -621,6 +641,12 @@ public struct SMapAtmosphere
     public Vector4 UnkE8;
     public Vector4 UnkF8;
     public Vector4 Unk108;
+
+    // CharmCLI cli52 (Voxelight R132): the whole record as 32-bit words - Charm reads it from 0x90 on; the rest (fog / sky settings) was never exported
+    [SchemaField(0x0, TigerStrategy.DESTINY1_RISE_OF_IRON, ArraySizeConst = 0x26)]
+    [SchemaField(0x0, TigerStrategy.DESTINY2_SHADOWKEEP_2601, ArraySizeConst = 0x3C)]
+    [SchemaField(0x0, TigerStrategy.DESTINY2_BEYONDLIGHT_3402, ArraySizeConst = 0x4C)]
+    public uint[] VoxelightRaw;
 }
 
 [SchemaStruct(TigerStrategy.DESTINY1_RISE_OF_IRON, 0x80801B13, 0x28)] //131B8080

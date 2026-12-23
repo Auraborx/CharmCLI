@@ -1,0 +1,90 @@
+using System.Collections.Concurrent;
+using Newtonsoft.Json;
+using Tiger.Schema;
+using Tiger.Schema.Shaders;
+
+namespace Tiger.Exporters;
+
+/// <summary>
+/// CharmCLI cli56 (Voxelight R241): the models as the game stores them, for Voxelight's D3D11 model view (a C++ port of Charm.Renderer):
+/// per model Raw/&lt;scene type&gt;/&lt;hash&gt;.json (its parts: buffers, index range, topology, vertex layout, mesh / UV transforms, material, stage,
+/// group, LOD) and each vertex / index buffer once, Raw/Buffers/&lt;hash&gt;.vb|.ib, the game's own bytes; Rendering/InputLayouts.json the game's
+/// vertex layouts (Globals.InputLayouts, as Charm.Renderer's RenderHelpers.GetInputLayout reads them).  With -voxelight only.  Never throws.
+/// </summary>
+public class VoxelightRawExporter : AbstractExporter
+{
+    private static readonly ConcurrentDictionary<string, byte> _written = new();
+
+    public override void Export(Exporter.ExportEventArgs args)
+    {
+        if (!VoxelightParallel.Enabled) return;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        int models = 0, bufs = 0;
+        try
+        {
+            string root = args.OutputDirectory;
+            foreach (ExporterScene scene in args.Scenes)
+            {
+                string dir = Path.Join(root, "Raw", scene.Type.ToString());
+                foreach (ExporterMesh mesh in scene.StaticMeshes)
+                {
+                    if (mesh.Parts.Count == 0) continue;
+                    var parts = new List<object>();
+                    foreach (ExporterPart ep in mesh.Parts)
+                    {
+                        MeshPart p = ep.MeshPart;
+                        if (p is null || p.IndexBuffer is null || p.VertexBuffer0 is null) continue;
+                        parts.Add(new
+                        {
+                            Name = ep.Name,
+                            Index = p.Index, Group = p.GroupIndex, Lod = p.LodCategory.ToString(),
+                            IB = Buf(root, p.IndexBuffer.Hash.ToString(), "ib", () => p.IndexBuffer.GetReferenceData(), ref bufs),
+                            IB32 = p.IndexBuffer.TagData.Is32Bit,
+                            VB0 = Buf(root, p.VertexBuffer0.Hash.ToString(), "vb", () => p.VertexBuffer0.GetReferenceData(), ref bufs),
+                            VB0Stride = (int)p.VertexBuffer0.TagData.Stride,
+                            VB1 = p.VertexBuffer1 is null ? null : Buf(root, p.VertexBuffer1.Hash.ToString(), "vb", () => p.VertexBuffer1.GetReferenceData(), ref bufs),
+                            VB1Stride = p.VertexBuffer1 is null ? 0 : (int)p.VertexBuffer1.TagData.Stride,
+                            VBC = p.VertexColorBuffer is null ? null : Buf(root, p.VertexColorBuffer.Hash.ToString(), "vb", () => p.VertexColorBuffer.GetReferenceData(), ref bufs),
+                            VBCStride = p.VertexColorBuffer is null ? 0 : (int)p.VertexColorBuffer.TagData.Stride,
+                            IndexOffset = p.IndexOffset, IndexCount = p.IndexCount,
+                            Topology = p.PrimitiveType == PrimitiveType.Triangles ? "list" : "strip",
+                            Layout = p.VertexLayoutIndex, MaxVertexColorIndex = p.MaxVertexColorIndex,
+                            MeshScale = new[] { p.MeshScale.X, p.MeshScale.Y, p.MeshScale.Z, p.MeshScale.W },
+                            MeshTransform = new[] { p.MeshTransform.X, p.MeshTransform.Y, p.MeshTransform.Z, p.MeshTransform.W },
+                            UVTransform = new[] { p.UVTransform.X, p.UVTransform.Y, p.UVTransform.Z, p.UVTransform.W },
+                            Material = (ep.Material ?? p.Material)?.Hash.ToString() ?? "",
+                            VertexShader = VsHash(ep.Material ?? p.Material),
+                            RenderStage = ((ep.Material ?? p.Material)?.RenderStage ?? TfxRenderStage.GenerateGbuffer).ToString(),
+                        });
+                    }
+                    if (parts.Count == 0) continue;
+                    Directory.CreateDirectory(dir);
+                    File.WriteAllText(Path.Join(dir, $"{mesh.Hash}.json"), JsonConvert.SerializeObject(new { Hash = mesh.Hash, Parts = parts }, Formatting.Indented));
+                    models++;
+                }
+            }
+            Directory.CreateDirectory(Path.Join(root, "Rendering"));
+            File.WriteAllText(Path.Join(root, "Rendering", "InputLayouts.json"), JsonConvert.SerializeObject(Globals.Get().InputLayouts, Formatting.Indented));
+        }
+        catch (Exception e) { Console.WriteLine($"  raw models (cli56): failed: {e.Message}"); }
+        VoxelightTimes.Add($"raw models (cli56): {models} models, {bufs} buffers", sw);
+    }
+
+    private static string VsHash(Material? m)
+    {
+        try { return m?.Vertex.Shader?.Hash.ToString() ?? ""; } catch (Exception) { return ""; }
+    }
+
+    private static string Buf(string root, string hash, string ext, Func<byte[]> data, ref int n)
+    {
+        string key = $"{root}|{hash}.{ext}";
+        if (_written.TryAdd(key, 0))
+        {
+            string d = Path.Join(root, "Raw", "Buffers");
+            Directory.CreateDirectory(d);
+            File.WriteAllBytes(Path.Join(d, $"{hash}.{ext}"), data());
+            n++;
+        }
+        return hash;
+    }
+}

@@ -69,4 +69,12 @@ public struct SMapCubemapResource // Dataresource for cubemaps
     [SchemaField(0x1C0, TigerStrategy.DESTINY2_BEYONDLIGHT_3402)]
     [SchemaField(0x1B4, TigerStrategy.DESTINY2_FINAL_SHAPE_8264)]
     public Texture CubemapIBLTexture;
+
+    // CharmCLI cli51 (Voxelight R132): the whole record as 32-bit words - the game copies its probe-lighting constants (cb11, CUBEMAP_VOLUME scope)
+    // from here, and Charm only names a few of the fields
+    [SchemaField(0x0, TigerStrategy.DESTINY1_RISE_OF_IRON, ArraySizeConst = 0x70)]
+    [SchemaField(0x0, TigerStrategy.DESTINY2_SHADOWKEEP_2601, ArraySizeConst = 0x70)]
+    [SchemaField(0x0, TigerStrategy.DESTINY2_BEYONDLIGHT_3402, ArraySizeConst = 0x78)]
+    [SchemaField(0x0, TigerStrategy.DESTINY2_FINAL_SHAPE_8264, ArraySizeConst = 0x74)]
+    public uint[] VoxelightRaw;
 }

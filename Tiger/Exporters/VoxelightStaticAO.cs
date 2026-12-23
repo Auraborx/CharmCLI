@@ -109,6 +109,57 @@ public static class VoxelightStaticAO
         return res.ToArray();
     }
 
+    // ---- cli47 (Voxelight R230, 2026-12-13): the AO probe for Witch Queen and later ----
+    // Latest exports had no _ao.bin: the static vertex shaders there read the copy's AO from t1 by vertex id + an offset packed into the copy's
+    // per-instance constants, and where that offset lives in the copy data was not known. The probe writes what is needed to find out from one
+    // export (voxelight_ao_probe.json): per static map data tag its identifier and the raw words of its first copies, and the AO tags' buffers
+    // and segment lists. Voxelight then checks which word, read the Shadowkeep way, gives AO segments that fit the meshes' vertex counts.
+    static readonly ConcurrentBag<object> _probe = new();
+    static int _probeTags;
+
+    /// <summary>Notes one static map data tag's copies of one model for the probe (at most 400 tags, 12 copies each).</summary>
+    /// Precondition:  id the tag's AO identifier (Unk98), model the copies' model, copies as read.  Postcondition: kept for Probe.
+    public static void Note(uint id, StaticMesh model, IEnumerable<SStaticMeshInstanceTransform> copies)
+    {
+        if (Interlocked.Increment(ref _probeTags) > 400) return;
+        _probe.Add(new
+        {
+            Id = id.ToString("X8"), Model = model.Hash.ToString(),
+            Copies = copies.Take(12).Select(t => new[] { t.AOOffset, t.AOFlags, t.Unk30, t.Unk34, t.Unk38, t.Unk3C }).ToList()
+        });
+    }
+
+    /// <summary>Writes voxelight_ao_probe.json into saveDir (Witch Queen and later; nothing otherwise).</summary>
+    /// Precondition:  the global scene still holds this export's SStaticAOResource items (call before Exporter.Export).
+    /// Postcondition: returns a one-line summary; the noted copies are cleared. Never throws.
+    public static string Probe(string saveDir)
+    {
+        if (Strategy.CurrentStrategy < TigerStrategy.DESTINY2_WITCHQUEEN_6307) return "not needed (Shadowkeep or older)";
+        try
+        {
+            var tags = new List<object>();
+            GlobalExporterScene? g = Exporter.Get().GetGlobalScene();
+            if (g is not null)
+                foreach (SStaticAOResource r in g.GetAllOfType<SStaticAOResource>())
+                {
+                    if (r.MapAO is null || !r.MapAO.IsValid()) continue;
+                    var bufs = Load(r.MapAO).Select(b => new
+                    {
+                        Bytes = b.Data.Length, b.Stride, Segments = b.Starts.Count,
+                        First = b.Starts.OrderBy(kv => kv.Value).Take(40).Select(kv => new object[] { kv.Key.ToString("X"), kv.Value }).ToList()
+                    }).ToList();
+                    tags.Add(new { Tag = r.MapAO.ToString(), Buffers = bufs });
+                }
+            var noted = _probe.ToArray(); _probe.Clear(); _probeTags = 0;
+            File.WriteAllText(Path.Combine(saveDir, "voxelight_ao_probe.json"), Newtonsoft.Json.JsonConvert.SerializeObject(new
+            {
+                Game = Strategy.CurrentStrategy.ToString(), AOTags = tags, Copies = noted
+            }, Newtonsoft.Json.Formatting.Indented));
+            return $"{tags.Count} AO tag(s), {noted.Length} copy group(s) noted";
+        }
+        catch (Exception e) { return "not written: " + e.Message; }
+    }
+
     /// <summary>The counts since the last call, as one line, and starts them again.</summary>
     /// Precondition:  none.
     /// Postcondition: returns "copies N, with AO N, no AO segment N, outside the buffer N" (+ "; terrain groups N, with AO N" when there were

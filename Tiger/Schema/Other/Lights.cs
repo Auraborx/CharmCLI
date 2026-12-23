@@ -60,7 +60,8 @@ public class Lights : Tag<SMapLights>
                 },
                 Cookie = cookie != null ? cookie.Hash : null,
                 Bytecode = bufferData.TagData.Bytecode.Select(x => x.Value).ToArray(),
-                BytecodeConstants = bufferData.TagData.Buffer1.Select(x => x.Vec).ToArray()
+                BytecodeConstants = bufferData.TagData.Buffer1.Select(x => x.Vec).ToArray(),
+                Techniques = new[] { data.Shading?.Hash, data.Technique2, data.Technique3 }
             };
 
             Exporter.Get().GetGlobalScene().AddToGlobalScene(lightData);
@@ -175,6 +176,7 @@ public class Lights : Tag<SMapLights>
         public float Attenuation;
         public byte[] Bytecode;
         public Vector4[] BytecodeConstants;
+        public FileHash[] Techniques;       // CharmCLI cli54: Shading, then the others (null / invalid where absent)
     }
 
     public enum LightType
@@ -228,6 +230,19 @@ public struct SMapLightCollection
     [SchemaField(0xC0, TigerStrategy.DESTINY2_BEYONDLIGHT_3402)]
     [SchemaField(0xC4, TigerStrategy.DESTINY2_FINAL_SHAPE_8264)]
     public Material Shading;
+
+    // CharmCLI cli54 (Voxelight R132): the light's other techniques - alkahest: lighting_apply (Shading), volumetrics, lightprobe_apply
+    [SchemaField(TigerStrategy.DESTINY1_RISE_OF_IRON, Obsolete = true)]
+    [SchemaField(0x84, TigerStrategy.DESTINY2_SHADOWKEEP_2601)]
+    [SchemaField(0xC4, TigerStrategy.DESTINY2_BEYONDLIGHT_3402)]
+    [SchemaField(0xC8, TigerStrategy.DESTINY2_FINAL_SHAPE_8264)]
+    public FileHash Technique2;      // a hash, not loaded here: loaded (safely) only when exported
+
+    [SchemaField(TigerStrategy.DESTINY1_RISE_OF_IRON, Obsolete = true)]
+    [SchemaField(TigerStrategy.DESTINY2_SHADOWKEEP_2601, Obsolete = true)]
+    [SchemaField(0xC8, TigerStrategy.DESTINY2_BEYONDLIGHT_3402)]
+    [SchemaField(0xCC, TigerStrategy.DESTINY2_FINAL_SHAPE_8264)]
+    public FileHash Technique3;
 
     [SchemaField(0x84, TigerStrategy.DESTINY1_RISE_OF_IRON)]
     [SchemaField(0x88, TigerStrategy.DESTINY2_SHADOWKEEP_2601)]

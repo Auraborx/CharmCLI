@@ -182,12 +182,19 @@ public class Globals : Strategy.StrategistSingleton<Globals>
         //TfxRenderStage.Reticle
     };
 
+    /// <summary>CharmCLI cli63: set by the live mode only (exports unchanged).</summary>
+    public static bool LiveShadowStage = false;
+
     public List<TfxRenderStage> GetExportStages()
     {
         if (ConfigSubsystem.Get().GetSBoxExportEnabled())
         {
             return ExportRenderStages.Append(TfxRenderStage.WaterReflection).ToList();
         }
+        if (LiveShadowStage)          // CharmCLI cli63 (Voxelight R243 live): the ShadowGenerate parts too - alkahest draws them into each shadowing light's shadow map
+            return ExportRenderStages.Append(TfxRenderStage.ShadowGenerate).Append(TfxRenderStage.Volumetrics).ToList();
+        if (Tiger.Exporters.VoxelightParallel.Enabled)      // CharmCLI cli53 (Voxelight R132): the fog parts too (the game's volumetrics pass) - Voxelight keeps them out of the build
+            return ExportRenderStages.Append(TfxRenderStage.Volumetrics).ToList();
         return ExportRenderStages;
     }
 

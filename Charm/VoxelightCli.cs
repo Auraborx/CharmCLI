@@ -1,8 +1,9 @@
-﻿// Voxelight command-line mode (CharmCLI fork, GPLv3 like Charm). Runs WITHOUT a window:
+// Voxelight command-line mode (CharmCLI fork, GPLv3 like Charm). Runs WITHOUT a window:
 //   Charm.exe -voxelight list   -out maps.json              [-charmconfig <config.json>] [-strategy NAME]
 //   Charm.exe -voxelight export -activity <hash> -bubble <hash|all> [-out <export folder>] [-charmconfig <config.json>] [-strategy NAME]
 //   Charm.exe -voxelight gear-list   [-kinds ship,sparrow] -out gear.json [-icons <folder>]          (cli30: the game's ships / sparrows, D1 and D2)
 //   Charm.exe -voxelight gear-export -items <api hash,api hash,...> -out <folder>                    (cli30: one folder per item + voxelight_export.json)
+//   Charm.exe -voxelight live -pipe <name> [-connections N]                                         (cli58: the packages served to Voxelight's renderer, VoxelightLive.cs)
 //   Charm.exe -voxelight shaders -out <folder> [-limit N]                                            (cli31: every pixel shader of the game, D1 and D2)
 // Settings come from Charm's own config.json (the one the Charm window uses, or -charmconfig). For its own run the CLI forces what Voxelight needs
 // (shaders saved as HLSL, textures per map folder) in a temporary copy - the user's config.json is never changed by the CLI.
@@ -24,9 +25,9 @@ using Tiger.Schema.Investment;
 
 namespace Charm;
 
-public static class VoxelightCli
+public static partial class VoxelightCli
 {
-    public const string CliVersion = "46";      // cli46: the list gives each bubble its map data table count (empty bubbles hidden by Voxelight); cli45: ships the Visual C++ runtime (fresh Windows could not export: FbxWrapperNative / DirectXTex); cli44: the S.I.V.A. -> Voxelight rename (-voxelight, voxelight_export.json); cli43: -layout voxelight (<out>\<map>\<bubble> export\); cli42: Shadowkeep bubble names from the map's own string tables (no other map's text)
+    public const string CliVersion = "68";      // cli68: live map also routes decorators (SDecoratorMapResource), water (SMapWaterDecal), road decals (SMapRoadDecalsResource) through the static scene (Charm loaders bake instances into map model parts), as the export; cli67: live map also gives Terrain {terrain: {Offset, Groups [TexcoordTransform, Dyemap], Parts (detail level 0, layout 22, strip)}} - as alkahest TerrainPatches reads STerrain; cli66: live map also gives Entities {entity: {Parts (+ Skinned, GearDye, UsesVertexColor, Physics), Instances}} - the map entities with geometry, drawn as Charm.Renderer draws an entity (children offset, physics parts only when skinned); cli65: live map also gives SkyObjects {model: {Parts, Instances}} - the map's sky objects as Charm.Renderer RenderWorld.CreateSkyObjects picks them (Unk70 5 / Complex skipped, transform decomposed); cli64: live "scopes" reply gives each scope's parsed stages (as the export's Scopes.json Parsed) - the viewer runs the decal / transparent scopes; cli63: live op "lookups" - the engine's global lookup textures (RenderGlobals Textures: specular lobe / lobe 3D / tint, iridescence) for Frame 0xA8-0xC0; cli62: cli61's ComputeStage / texture hashes as hex strings (cli61 sent them as objects); cli61: live material reply gives the compute stage (ComputeStage: shader, cbuffer 0, TFX, samplers, textures) and BindMode - Charm.Renderer compute pipelines (uber_depth_default) for the atmosphere; cli60: live map gives LightRecords (each light's raw record + node transform + shading technique, for the viewer's deferred light pass as alkahest), material RenderStatesRaw; cli59: live map also gives Rendering {Atmosphere, LensFlares, Cubemaps, Lights, Decals} (GlobalExporter.ExportLive: the export's own json, nothing written); cli58: live mode (-voxelight live -pipe NAME, VoxelightLive.cs): the packages served over a named pipe to Voxelight's D3D11 renderer while it runs, no export files (Voxelight R243); cli57: Raw/ manifests also give each vertex buffer's type (VB0Type / VB1Type / VBCType: the format the vertex shader reads it as, Voxelight R241); cli56: Raw/ - every model as the game stores it (parts manifest + vertex / index buffers) and Rendering/InputLayouts.json (Voxelight R241: the D3D11 model view); cli55: Cubemaps.json FaceColours - each volume's cubemap averaged per face at mip 8, float (Voxelight R132: the light probes); cli54: each light's techniques (lighting, volumetrics = its fog, light probe) exported to Rendering/LightTechniques and listed in Lights.json Techniques (Voxelight R132); cli53: fog parts (the Volumetrics render stage) exported too, each material json says its RenderStage (Voxelight R132: fog in the model view, never built); cli52: the atmosphere record raw (Atmosphere.json Raw) and Rendering/Unhandled.json - map data Charm skips (Voxelight R132: fog / sky); cli51: Cubemaps.json gives each cubemap volume its raw record words (Raw: the probe-lighting constants, Voxelight R132); cli50: Rendering/Pipelines - the engine's own render pipelines as materials + shader bytecode (Voxelight R132: how the game lights); cli49: the IBL cubemaps also raw (<hash>.raw.dds: HDR as the game stores it, Voxelight R132); cli48: latest (Witch Queen+) static copies' vertex AO in <map>_ao.bin too (Voxelight R230); cli47: Rendering/Scopes (the engine's scope programs, raw + parsed on WQ+: Voxelight R228) and voxelight_ao_probe.json (latest statics' vertex AO: R230); cli46: the list gives each bubble its map data table count (empty bubbles hidden by Voxelight); cli45: ships the Visual C++ runtime (fresh Windows could not export: FbxWrapperNative / DirectXTex); cli44: the S.I.V.A. -> Voxelight rename (-voxelight, voxelight_export.json); cli43: -layout voxelight (<out>\<map>\<bubble> export\); cli42: Shadowkeep bubble names from the map's own string tables (no other map's text)
     public const string CliVersion41Note = "41";      // cli41: Shadowkeep list - destination names as the game writes them, 5-7 digit hashes count as unnamed
     public const string CliVersion40Note = "40";      // cli40: shader bytecode must be DXBC (a stub for a hash the game no longer has is not written)
     public const string CliVersion39Note = "39";      // cli39: + terrain groups' baked AO (info.cfg TerrainAO + <map>_Terrain_ao.bin)
@@ -68,7 +69,8 @@ public static class VoxelightCli
                 case "list": return List(args);
                 case "export": return Export(args);
                 case "serve": return Serve(args);
-                default: Err($"unknown command '{cmd}' (list, export, serve)"); return 1;
+                case "live": return Live(args);           // cli58 (Voxelight R243): the packages served to the renderer while it runs
+                default: Err($"unknown command '{cmd}' (list, export, serve, live)"); return 1;
             }
         }
         catch (Exception e)
@@ -619,6 +621,7 @@ public static class VoxelightCli
                 VoxelightTimes.Add("reading: maps (each; summed over cores)", swm);
             });
             Out($"TIME {sw.Elapsed.TotalSeconds:F1} {bname}: static map - reading the game data");
+            Out($"  vertex AO probe (cli47): {VoxelightStaticAO.Probe(savePath)}");      // (before Export: it reads this export's AO tags from the scene)
             var swx = Stopwatch.StartNew();
             Exporter.Get().Export(savePath);
             Out($"TIME {swx.Elapsed.TotalSeconds:F1} {bname}: static map - writing files");
@@ -654,6 +657,9 @@ public static class VoxelightCli
                 bubble = b.Name, bubble_hash = b.ChildMapReference.Hash.ToString(), exported = DateTime.UtcNow.ToString("o"),
                 maxtex = VoxelightParallel.MaxTex, texfile = VoxelightParallel.RawDds ? "dds" : "png"
             }, Formatting.Indented));
+            Out($"  engine scopes (cli47): {VoxelightScopes.Write(savePath)}");
+            Out($"  engine pipelines (cli50): {VoxelightScopes.WritePipelines(savePath)}");
+            Out($"  skipped map data (cli52): {VoxelightScopes.WriteUnhandled(savePath)}");
             Out($"DONE {savePath}");
         }
         return 0;

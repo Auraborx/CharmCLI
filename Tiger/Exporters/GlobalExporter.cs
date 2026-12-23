@@ -25,6 +25,28 @@ public class GlobalExporter : AbstractExporter
         ExportGlobalChannels();
     }
 
+    // ---- CharmCLI cli59 (Voxelight R243): the live mode runs these same exporters with LiveSink set - the json each would write goes to the sink
+    // (file name -> text) and nothing is written to disk (no folders, no textures: the viewer reads those from the packages).
+    public static ConcurrentDictionary<string, string>? LiveSink;
+    private static void MkDir(string path) { if (LiveSink == null) Directory.CreateDirectory(path); }
+    private static void Put(string dir, string name, string text) { if (LiveSink != null) LiveSink[name] = text; else File.WriteAllText($"{dir}/{name}", text); }
+
+    /// <summary>cli59: Atmosphere.json, LensFlares.json, Cubemaps.json, Lights.json, Decals.json as an export of the current global scene would write
+    /// them, returned instead of written.  Precondition: the global scene holds the map's records (the live map op fills it).</summary>
+    public static Dictionary<string, string> ExportLive()
+    {
+        var sink = new ConcurrentDictionary<string, string>();
+        LiveSink = sink;
+        try
+        {
+            var g = new GlobalExporter { SavePath = "" };
+            foreach (Action a in new Action[] { g.ExportAtmosphere, g.ExportLensFlares, g.ExportCubemaps, g.ExportLights, g.ExportDecals })
+                try { a(); } catch (Exception e) { sink[$"_error_{a.Method.Name}"] = e.Message; }
+        }
+        finally { LiveSink = null; }
+        return sink.ToDictionary(kv => kv.Key, kv => kv.Value);
+    }
+
     private void ExportAtmosphere()
     {
         if (Exporter.Get().GetOrCreateGlobalScene().TryGetItem<SMapAtmosphere>(out SMapAtmosphere atmosphere))
@@ -49,9 +71,9 @@ public class GlobalExporter : AbstractExporter
             //}
 
             string texSavePath = $"{SavePath}/Textures/Atmosphere";
-            Directory.CreateDirectory(texSavePath);
+            MkDir(texSavePath);
 
-            foreach (Texture tex in VoxelightParallel.SkipUnusedTextures ? new List<Texture>() : AtmosTextures)   // CharmCLI: Voxelight reads only the json
+            foreach (Texture tex in LiveSink != null ? new List<Texture>() : AtmosTextures)   // (cli59 live: none written) cli47 (Voxelight R132): the atmosphere lookups are written too (small; the fog / sky colour)
             {
                 // Not ideal but it works
                 TextureExporter.SaveTextureToFile($"{texSavePath}/{tex.Hash}", tex.IsVolume() ? Texture.FlattenVolume(tex.GetScratchImage(true)) : tex.GetScratchImage());
@@ -60,10 +82,11 @@ public class GlobalExporter : AbstractExporter
             }
 
             string dataSavePath = $"{SavePath}/Rendering";
-            Directory.CreateDirectory(dataSavePath);
+            MkDir(dataSavePath);
 
             AtmosphereData data = new()
             {
+                Raw = atmosphere.VoxelightRaw,      // CharmCLI cli52: the whole record (Voxelight R132)
                 Texture0 = atmosphere.Lookup0?.Hash ?? "",
                 Texture1 = atmosphere.Lookup1?.Hash ?? "",
                 Texture2 = atmosphere.Lookup2?.Hash ?? "",
@@ -107,7 +130,7 @@ public class GlobalExporter : AbstractExporter
                 Formatting = Formatting.Indented,
                 Converters = new List<JsonConverter> { new StringEnumConverter() }
             };
-            File.WriteAllText($"{dataSavePath}/Atmosphere.json", JsonConvert.SerializeObject(data, jsonSettings));
+            Put(dataSavePath, "Atmosphere.json", JsonConvert.SerializeObject(data, jsonSettings));
         }
     }
 
@@ -117,7 +140,7 @@ public class GlobalExporter : AbstractExporter
         {
             ConcurrentDictionary<FileHash, LensFlareData> data = new();
             string dataSavePath = $"{SavePath}/Rendering";
-            Directory.CreateDirectory(dataSavePath);
+            MkDir(dataSavePath);
 
             foreach (LensFlare lensFlare in GlobalScene.GetAllOfType<LensFlare>())
             {
@@ -135,7 +158,7 @@ public class GlobalExporter : AbstractExporter
                 });
             }
 
-            File.WriteAllText($"{dataSavePath}/LensFlares.json", JsonConvert.SerializeObject(data, Formatting.Indented));
+            Put(dataSavePath, "LensFlares.json", JsonConvert.SerializeObject(data, Formatting.Indented));
         }
     }
 
@@ -145,11 +168,11 @@ public class GlobalExporter : AbstractExporter
         {
             ConcurrentDictionary<string, CubemapData> data = new();
             string dataSavePath = $"{SavePath}/Rendering";
-            Directory.CreateDirectory(dataSavePath);
+            MkDir(dataSavePath);
 
             List<Texture> textures = new();
             string texSavePath = $"{SavePath}/Textures/Cubemaps";
-            Directory.CreateDirectory(texSavePath);
+            MkDir(texSavePath);
 
             foreach (Cubemap cubemapEntry in GlobalScene.GetAllOfType<Cubemap>())
             {
@@ -168,7 +191,9 @@ public class GlobalExporter : AbstractExporter
                     },
                     CubemapTexture = cubemap.CubemapTexture != null ? cubemap.CubemapTexture.Hash : "",
                     CubemapIBLTexture = cubemap.CubemapIBLTexture != null ? cubemap.CubemapIBLTexture.Hash : "",
-                    CubemapShape = cubemapEntry.Shape.ToString()
+                    CubemapShape = cubemapEntry.Shape.ToString(),
+                    Raw = cubemap.VoxelightRaw,      // CharmCLI cli51: the record's raw words (Voxelight R132: probe-lighting constants)
+                    FaceColours = VoxelightParallel.Enabled ? CubeFaceColours(cubemap.CubemapTexture) : null      // CharmCLI cli55
                 });
 
                 if (cubemap.CubemapTexture != null)
@@ -177,31 +202,37 @@ public class GlobalExporter : AbstractExporter
                     textures.Add(cubemap.CubemapIBLTexture);
             }
 
-            foreach (Texture tex in VoxelightParallel.SkipUnusedTextures ? new List<Texture>() : textures)   // CharmCLI: Voxelight reads only Cubemaps.json
+            // cli47 (Voxelight R132): the IBL (diffuse light) cubemaps are written even when unused textures are skipped - the map's ambient light
+            // per zone (Correction Labs: the dark blue); the big reflection cubemaps still only with -alltextures
+            var ibl = new HashSet<string>(GlobalScene.GetAllOfType<Cubemap>().Where(c => c.CubemapEntry.CubemapIBLTexture != null).Select(c => c.CubemapEntry.CubemapIBLTexture.Hash.ToString()));
+            foreach (Texture tex in LiveSink != null ? new List<Texture>() : VoxelightParallel.SkipUnusedTextures ? textures.Where(t => t is not null && ibl.Contains(t.Hash.ToString())).DistinctBy(t => t.Hash.ToString()).ToList() : textures)   // CharmCLI: Voxelight reads Cubemaps.json + the IBL cubemaps
             {
                 if (tex is null)
                     continue;
 
                 TextureExporter.SaveTextureToFile($"{texSavePath}/{tex.Hash}", tex.IsVolume() ? Texture.FlattenVolume(tex.GetScratchImage(true)) : Texture.FlattenCubemap(tex.GetScratchImage()));
+                if (ibl.Contains(tex.Hash.ToString()))      // cli49 (Voxelight R132): the light itself is HDR - the PNG (and cli48's decoded DDS, 8-bit) clip it to white;
+                    File.WriteAllBytes($"{texSavePath}/{tex.Hash}.raw.dds", tex.GetDDSBytes(tex.TagData.GetFormat()));      // written as the game stores it (its own format, all faces and mips)
                 if (_config.GetSBoxExportEnabled())
                     Source2Handler.SaveVTEX(tex, $"{texSavePath}", "Cubemaps");
             }
 
-            File.WriteAllText($"{dataSavePath}/Cubemaps.json", JsonConvert.SerializeObject(data, Formatting.Indented));
+            Put(dataSavePath, "Cubemaps.json", JsonConvert.SerializeObject(data, Formatting.Indented));
         }
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _lightTech = new();      // CharmCLI cli54
     private void ExportLights()
     {
         if (GlobalScene.Any<Lights.LightData>())
         {
             ConcurrentDictionary<string, LightData> data = new();
             string dataSavePath = $"{SavePath}/Rendering";
-            Directory.CreateDirectory(dataSavePath);
+            MkDir(dataSavePath);
 
             List<Texture> textures = new();
             string texSavePath = $"{SavePath}/Textures/Lights";
-            Directory.CreateDirectory(texSavePath);
+            MkDir(texSavePath);
 
             foreach (Lights.LightData light in GlobalScene.GetAllOfType<Lights.LightData>())
             {
@@ -216,8 +247,13 @@ public class GlobalExporter : AbstractExporter
                     Cookie = light.Cookie ?? "",
                     Bytecode = light.Bytecode.ToList(),
                     BytecodeConstants = light.BytecodeConstants,
-                    Hashes = new[] { $"{light.Hash}", $"{light.Material}" }
+                    Hashes = new[] { $"{light.Hash}", $"{light.Material}" },
+                    Techniques = (light.Techniques ?? Array.Empty<FileHash>()).Select(t => t is null || !t.IsValid() ? "" : t.ToString()).ToArray()      // CharmCLI cli54
                 });
+                if (LiveSink == null && VoxelightParallel.Enabled && light.Techniques != null)      // CharmCLI cli54 (Voxelight R132): the light's programs (lighting, volumetrics = its fog, probe)
+                    foreach (FileHash t in light.Techniques)
+                        if (t is not null && t.IsValid() && _lightTech.TryAdd(t.ToString(), 0))
+                            try { FileResourcer.Get().GetFile<Tiger.Schema.Shaders.Material>(t)?.Export($"{SavePath}/Rendering/LightTechniques"); } catch (Exception) { }
 
                 lightData.Instances.Add(new JsonInstance
                 {
@@ -230,7 +266,7 @@ public class GlobalExporter : AbstractExporter
                     textures.Add(new Texture(light.Cookie));
             }
 
-            foreach (Texture tex in VoxelightParallel.SkipUnusedTextures ? new List<Texture>() : textures)   // CharmCLI: Voxelight reads only Lights.json
+            foreach (Texture tex in LiveSink != null || VoxelightParallel.SkipUnusedTextures ? new List<Texture>() : textures)   // CharmCLI: Voxelight reads only Lights.json
             {
                 if (tex is null)
                     continue;
@@ -244,7 +280,7 @@ public class GlobalExporter : AbstractExporter
                 Formatting = Formatting.Indented,
                 Converters = new List<JsonConverter> { new StringEnumConverter() }
             };
-            File.WriteAllText($"{dataSavePath}/Lights.json", JsonConvert.SerializeObject(data, jsonSettings));
+            Put(dataSavePath, "Lights.json", JsonConvert.SerializeObject(data, jsonSettings));
         }
     }
 
@@ -254,7 +290,7 @@ public class GlobalExporter : AbstractExporter
         {
             ConcurrentDictionary<FileHash, DecalsData> data = new();
             string dataSavePath = $"{SavePath}/Rendering";
-            Directory.CreateDirectory(dataSavePath);
+            MkDir(dataSavePath);
 
             foreach (Decals decal in GlobalScene.GetAllOfType<Decals>())
             {
@@ -282,7 +318,7 @@ public class GlobalExporter : AbstractExporter
                 }
             }
 
-            File.WriteAllText($"{dataSavePath}/Decals.json", JsonConvert.SerializeObject(data, Formatting.Indented));
+            Put(dataSavePath, "Decals.json", JsonConvert.SerializeObject(data, Formatting.Indented));
         }
     }
 
@@ -290,9 +326,18 @@ public class GlobalExporter : AbstractExporter
     {
         if (GlobalScene.Any<EntityComponent>())
         {
-            Dictionary<string, GlobalChannelData> channels = new();
             string dataSavePath = $"{SavePath}/Rendering";
             Directory.CreateDirectory(dataSavePath);
+            object channels = BuildGlobalChannels(GlobalScene.GetAllOfType<EntityComponent>(), SavePath);
+            File.WriteAllText($"{dataSavePath}/GlobalChannels.json", JsonConvert.SerializeObject(channels, Formatting.Indented));
+        }
+    }
+
+    /// <summary>CharmCLI cli58 (Voxelight R243): the global channels as GlobalChannels.json holds them (the defaults, overwritten by the map's own
+    /// sequencer programs).  savePath null: the LUT texture is not saved (Voxelight's live mode reads it from the packages).</summary>
+    public static object BuildGlobalChannels(IEnumerable<EntityComponent> components, string? savePath)
+    {
+            Dictionary<string, GlobalChannelData> channels = new();
 
             var defaults = Globals.Get().GlobalChannelDefaults;
 
@@ -309,7 +354,7 @@ public class GlobalExporter : AbstractExporter
             }
 
             // Overwrites defaults with any from the scene
-            foreach (EntityComponent resource in GlobalScene.GetAllOfType<EntityComponent>())
+            foreach (EntityComponent resource in components)
             {
                 switch (resource.TagData.Unk10.GetValue(resource.GetReader()))
                 {
@@ -344,18 +389,21 @@ public class GlobalExporter : AbstractExporter
                                 if (lut.Unk28 is null || lut.Unk28.TagData.LUT is null || channels.ContainsKey("LUT"))
                                     continue;
 
-                                Directory.CreateDirectory($"{SavePath}/Textures/LUT");
-                                if (!VoxelightParallel.SkipUnusedTextures) lut.Unk28.TagData.LUT.SavetoFile($"{SavePath}/Textures/LUT/{lut.Unk28.TagData.LUT.Hash}");
+                                if (savePath != null)
+                                {
+                                    Directory.CreateDirectory($"{savePath}/Textures/LUT");
+                                    lut.Unk28.TagData.LUT.SavetoFile($"{savePath}/Textures/LUT/{lut.Unk28.TagData.LUT.Hash}");      // cli47 (Voxelight R132): the colour grading LUT, always
 
-                                Source2Handler.SaveVTEX(
-                                    lut.Unk28.TagData.LUT,
-                                    new VTEX
-                                    {
-                                        OutputFormat = "RGBA8888",
-                                        OutputTypeString = "2D"
-                                    },
-                                    $"{SavePath}/Textures/LUT/",
-                                    "LUT");
+                                    Source2Handler.SaveVTEX(
+                                        lut.Unk28.TagData.LUT,
+                                        new VTEX
+                                        {
+                                            OutputFormat = "RGBA8888",
+                                            OutputTypeString = "2D"
+                                        },
+                                        $"{savePath}/Textures/LUT/",
+                                        "LUT");
+                                }
 
                                 // TODO move out of global channels when theres more general stuff to export
                                 channels.TryAdd("LUT", new GlobalChannelData
@@ -383,8 +431,7 @@ public class GlobalExporter : AbstractExporter
                 //}
             }
 
-            File.WriteAllText($"{dataSavePath}/GlobalChannels.json", JsonConvert.SerializeObject(channels, Formatting.Indented));
-        }
+            return channels;
     }
 
     private struct AtmosphereData
@@ -399,6 +446,7 @@ public class GlobalExporter : AbstractExporter
         public Vector4 UnkE8;
         public Vector4 UnkF8;
         public Vector4 Unk108;
+        public uint[] Raw;      // CharmCLI cli52
 
         public DayCycleData DayCycle;
     }
@@ -435,6 +483,52 @@ public class GlobalExporter : AbstractExporter
         public string CubemapTexture;
         public string CubemapIBLTexture;
         public string CubemapShape;
+        public uint[] Raw;
+        public float[][] FaceColours;   // CharmCLI cli55: the cubemap's 6 faces (+x -x +y -y +z -z) averaged at mip 8 (the probe shader samples 8.5), linear float RGBA
+    }
+
+    // CharmCLI cli55 (Voxelight R132): the light-probe shader multiplies each probe by the volume's cubemap sampled along the 6 axes at mip 8.5 -
+    // i.e. about each face's average.  Decoded to float (BC6H keeps its HDR), averaged per face at mip min(8, last).  Never throws (null on failure).
+    private static float[][] CubeFaceColours(Texture tex)
+    {
+        try
+        {
+            if (tex is null) return null;
+            DirectXTexNet.DXGI_FORMAT fmt = tex.TagData.GetFormat();
+            byte[] dds = tex.GetDDSBytes(fmt);
+            var h = System.Runtime.InteropServices.GCHandle.Alloc(dds, System.Runtime.InteropServices.GCHandleType.Pinned);
+            DirectXTexNet.ScratchImage img;
+            try { img = DirectXTexNet.TexHelper.Instance.LoadFromDDSMemory(h.AddrOfPinnedObject(), dds.Length, DirectXTexNet.DDS_FLAGS.NONE); }
+            finally { h.Free(); }
+            using (img)
+            {
+                var md = img.GetMetadata();
+                if (md.ArraySize < 6) return null;
+                DirectXTexNet.ScratchImage f32 = DirectXTexNet.TexHelper.Instance.IsCompressed(md.Format)
+                    ? img.Decompress(DirectXTexNet.DXGI_FORMAT.R32G32B32A32_FLOAT)
+                    : img.Convert(DirectXTexNet.DXGI_FORMAT.R32G32B32A32_FLOAT, DirectXTexNet.TEX_FILTER_FLAGS.DEFAULT, 0.5f);
+                using (f32)
+                {
+                    int mip = Math.Min(8, (int)md.MipLevels - 1);
+                    var outc = new float[6][];
+                    for (int face = 0; face < 6; face++)
+                    {
+                        var im = f32.GetImage(mip, face, 0);
+                        int w = (int)im.Width, hgt = (int)im.Height; long pitch = im.RowPitch;
+                        var row = new float[w * 4]; double r = 0, g = 0, b = 0, a = 0;
+                        for (int y = 0; y < hgt; y++)
+                        {
+                            System.Runtime.InteropServices.Marshal.Copy(im.Pixels + (nint)(y * pitch), row, 0, w * 4);
+                            for (int x = 0; x < w; x++) { r += row[x * 4]; g += row[x * 4 + 1]; b += row[x * 4 + 2]; a += row[x * 4 + 3]; }
+                        }
+                        double n = Math.Max(1, w * hgt);
+                        outc[face] = new[] { (float)(r / n), (float)(g / n), (float)(b / n), (float)(a / n) };
+                    }
+                    return outc;
+                }
+            }
+        }
+        catch (Exception) { return null; }
     }
 
     private struct LightData
@@ -447,6 +541,7 @@ public class GlobalExporter : AbstractExporter
         public List<byte> Bytecode;
         public Vector4[] BytecodeConstants;
         public string[] Hashes; // Stupid but could be useful for debugging/finding if needed
+        public string[] Techniques;     // CharmCLI cli54: Shading, then the light's other techniques ("" = none); exported in Rendering/LightTechniques
     }
 
     private struct GlobalChannelData

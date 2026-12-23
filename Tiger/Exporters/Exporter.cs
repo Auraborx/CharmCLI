@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using ConcurrentCollections;
 using Tiger.Schema;
 using Tiger.Schema.Entity;
@@ -236,7 +236,8 @@ public class ExporterScene
             Rotation = Vector4.QuaternionToEulerAngles(t.Rotation),
             Quaternion = t.Rotation,
             Scale = new Vector3(t.Scale.X, t.Scale.X, t.Scale.X),
-            AOId = aoId, AOOffset = aoId != 0 ? t.AOOffset : 0, AOOne = aoId != 0 && t.AOFlags != 0
+            AOId = aoId, AOOffset = aoId != 0 ? t.AOOffset : 0,
+            AOOne = aoId != 0 && t.AOFlags != 0 && Strategy.CurrentStrategy < TigerStrategy.DESTINY2_WITCHQUEEN_6307      // cli48: on WQ+ 0x2C is a float, not the one-value flag
         }).ToList();
     }
 
