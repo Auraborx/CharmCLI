@@ -131,7 +131,7 @@ public class Globals : Strategy.StrategistSingleton<Globals>
                         SemanticName = semantic,
                         SemanticIndex = e.SemanticIndex,
                         BufferIndex = (uint)bufferIndex,
-                        IsInstanceData = false
+                        IsInstanceData = isInstanceData          // cli71 fix: was hardcoded false, dropping the per-buffer instance flag -> decorators drew as exploded geometry
                     });
                 }
             }
